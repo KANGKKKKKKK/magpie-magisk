@@ -1,10 +1,12 @@
 # <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="40" height="40" alt="Magpie 磁贴图标"> Magpie 网关 · Android
 
-**简体中文** · [English](README_EN.md) · [![main 分支 CI 状态](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml)
+**简体中文** · [English](README_EN.md)
+
+[![Release](https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=flat-square&label=release)](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=flat-square)](LICENSE) [![Android arm64](https://img.shields.io/badge/platform-Android%20%7C%20arm64-3DDC84?style=flat-square)](#安装前确认) [![Root module](https://img.shields.io/badge/type-Root%20module-6C5CE7?style=flat-square)](#安装前确认)
 
 [Magpie](https://github.com/yetone/magpie) 把你使用的 AI 供应商接到同一个地址。这个 Root 模块让网关在 Android 手机上常驻：在 Magpie 里配好供应商，手机上的聊天客户端就能使用；需要时，也可以分享给平板或电脑。
 
-**[下载模块](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [首次安装](#首次安装) · [接入客户端](#接入客户端) · [自检与排障](#自检与排障) · [进阶手册](docs/operations.md)
+**[下载模块](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [首次安装](#首次安装) · [接入客户端](#接入客户端) · [界面展示](#magpie-界面展示) · [自检与排障](#自检与排障) · [进阶手册](docs/operations.md)
 
 - **不用一直开着终端。** 开机自动启动，进程意外退出时由看门狗重新拉起；如果是你主动停止，本次开机就不会再自动启动。
 - **默认只在手机上使用。** API 和管理面板都监听本机回环地址。用菜单切到局域网时，只开放 API，管理面板仍留在手机上。
@@ -81,9 +83,43 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 **模块状态页（P2）**用来看服务状态、监听信息和日志尾，不用来配供应商或取密钥。它需要 KernelSU WebUI 或 WebUI-X 等宿主；有 `ksu.exec` 的宿主可在核验监听后直接进入 P1，地址带 `#status` 则留在 P2。超过五分钟的状态快照会标为过期，不代表网关已经停止。
 
-<p><a href="docs/panel-magpie.jpg"><img src="docs/previews/management.png" width="268" alt="本体面板（P1）：Magpie 关于页和版本信息"></a> <a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页（P2）：运行状态和 API 接入信息"></a></p>
+<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页（P2）：运行状态和 API 接入信息"></a></p>
 
-*历史截图局部，依次为本体面板和模块状态页。点图可看旧版全图；请勿按旧截图找密钥，当前状态页不提供密钥。*
+*模块状态页（P2）的历史截图局部。点图可看旧版全图；当前状态页不提供密钥。Magpie 本体的界面集中展示在下方。*
+
+## Magpie 界面展示
+
+以下六张图来自 Magpie 本体管理面板，集中展示常规设置、本地脱敏、MCP 资源库和本体更新。预览保留完整画面，**点击图片可查看原尺寸截图**。截图中的版本、供应商、服务器数量和统计数据仅代表当时的配置，不是模块自带内容或最新版本信息。
+
+### 常规设置
+
+<p align="center"><a href="docs/screenshots/general.png"><img src="docs/screenshots/previews/general.webp" width="760" alt="Magpie 常规设置：侧栏包含供应商、路由、路由组和网关，右侧可设置主题、强调色与网关模式"></a></p>
+
+*宽屏布局与外观设置。「网关模式」调整管理面板显示哪些页面，不是模块的局域网开关。*
+
+### 本地脱敏 · 浅色与深色
+
+<p align="center">
+<a href="docs/screenshots/privacy-light.jpg"><img src="docs/screenshots/previews/privacy-light.webp" width="300" alt="浅色脱敏面板：客户端经过 Magpie 连接供应商的流向图，以及逐条请求的脱敏记录"></a>
+<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="深色脱敏面板：脱敏统计、请求流向和分类筛选，展示与浅色模式相同的布局"></a>
+</p>
+
+*浅色在前，深色在后。开启[本地脱敏](https://usemagpie.ai/docs/zh/masking)后，可查看命中记录和请求流向；未命中的正文、图片和文件数据仍会发送给供应商。*
+
+### MCP 路由与资源库 · 浅色与深色
+
+<p align="center">
+<a href="docs/screenshots/mcp-light.jpg"><img src="docs/screenshots/previews/mcp-light.webp" width="300" alt="浅色 MCP 资源库：MCP 路由地址、按需加载工具和代码模式，以及已配置的服务器列表"></a>
+<a href="docs/screenshots/mcp-dark.jpg"><img src="docs/screenshots/previews/mcp-dark.webp" width="300" alt="深色 MCP 资源库：路由开关和各服务器的连接状态、可用工具数"></a>
+</p>
+
+*在「资源库 → MCP 服务器」配置 [MCP 路由](https://usemagpie.ai/docs/zh/mcp-router)。路由地址填入客户端的 Streamable HTTP MCP 设置，不是模型的 Base URL。服务器由你自行添加，不随模块附送。*
+
+### 关于与更新
+
+<p align="center"><a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie 关于页：本体版本、自动更新、更新渠道、下载源与更新源设置"></a></p>
+
+*这里管理的是 Magpie 网关本体的版本和更新渠道；Android 模块 ZIP 仍通过 Root 管理器更新。*
 
 ## 日常操作与配置
 
