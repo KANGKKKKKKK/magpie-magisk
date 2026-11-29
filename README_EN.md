@@ -4,51 +4,51 @@
 
 [![Release](https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=flat-square&label=release)](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=flat-square)](LICENSE) [![Android arm64](https://img.shields.io/badge/platform-Android%20%7C%20arm64-3DDC84?style=flat-square)](#before-you-install) [![Root module](https://img.shields.io/badge/type-Root%20module-6C5CE7?style=flat-square)](#before-you-install)
 
-[Magpie](https://github.com/yetone/magpie) gives your chat apps one address for the AI providers you use. This root module runs that gateway on an Android phone: configure a provider once in Magpie, then connect a client on the phone or, if you choose, on your tablet or computer.
+[Magpie](https://github.com/yetone/magpie) gives chat apps one API for multiple AI providers. This root module runs Magpie on your Android phone. Configure your providers once, then connect from the phone or share the API with a tablet or computer on your network.
 
 **[Download the module](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [First install](#first-install) · [Connect a client](#connect-a-client) · [Screenshots](#magpie-screenshots) · [Troubleshooting](#troubleshooting) · [Operations guide](docs/operations.en.md)
 
-- **Leave the terminal closed.** The module starts Magpie at boot and restarts it after an unexpected exit. Stop it yourself and it stays stopped for that boot.
-- **Keep the gateway on the phone.** Both the API and the management panel start on loopback. The LAN switch shares the API only; the panel stays local.
-- **Use Android's networking resources.** The module supplies DNS settings and a CA bundle from the device's system certificates for the gateway's Go networking code. It doesn't install a new root certificate or run a DNS server.
+- **Runs without an open terminal.** The module starts Magpie at boot and restarts it after a crash. If you stop it through the module, it stays off until you start it again or reboot.
+- **Local by default.** The API and management panel listen only on the phone's loopback address. LAN mode shares the API but keeps the panel on the phone.
+- **DNS and certificates.** The module supplies DNS settings for the gateway's Go requests and bundles Android's existing CA certificates. It doesn't install root certificates or run a DNS server.
 
 ## Before you install
 
-You need a rooted **arm64 Android phone** and a root manager that can install modules. Have a backup and know how to disable a module if the phone fails to boot. The ZIP contains the service scripts, module status page and optional Quick Settings tile. **It does not contain the Magpie gateway binary, models, accounts or API credit.**
+You need a rooted **arm64 Android phone** and a root manager that supports modules. Before flashing, back up the phone and learn how to disable the module if it won't boot. The ZIP contains service scripts, a status page and an optional Quick Settings tile, **not the gateway binary, models, accounts or API credit**.
 
 | Component | Requirements and test coverage |
 | --- | --- |
-| Phone and manager | The project's recorded device checks used **Android 14 / HyperOS 2.0, arm64, Magisk 31.1**. KernelSU and APatch have integration paths, but their full device workflows have not been verified. The installer does not fetch arm32 or x86 builds. |
-| Manager controls | Magisk's **Action** button requires [`action.sh` support (v28.0)](https://github.com/topjohnwu/Magisk/releases/tag/v28.0). No button? Use the terminal commands below. Installation and service control need working `flock` from the system or the root manager's BusyBox. |
-| Optional tile | The [tile APK](tile-app/AndroidManifest.xml) requires Android 10 (API 29) or newer. That is the APK's minimum, **not** a tested Android version range for the gateway. You don't have to install it. |
+| Phone and root manager | Device checks used **Android 14 / HyperOS 2.0, arm64, Magisk 31.1**. The scripts include code for KernelSU and APatch, but neither setup has been tested end to end on hardware. The installer doesn't download arm32 or x86 builds. |
+| Manager controls | Magisk [v28.0](https://github.com/topjohnwu/Magisk/releases/tag/v28.0) added the **Action** button for modules with `action.sh`. No button? Use the terminal instructions below. Gateway installation and service control require `flock` from the system or the manager's BusyBox. |
+| Optional tile | The [tile APK](tile-app/AndroidManifest.xml) requires Android 10 (API 29) or later. **This is the tile's minimum**, not a tested Android version range for the gateway. The gateway works without it. |
 
-Android 10 and the complete v1.4.0 on-device install, reboot, upgrade and uninstall cycle have not been tested. Host tests and a working status check are not substitutes for those checks.
+Device testing hasn't covered Android 10 or the full v1.4.0 cycle: flashing, rebooting, upgrading and uninstalling the module.
 
 ## First install
 
-1. **Flash the module, then reboot the phone.** In [Releases → Assets](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest), download the versioned ZIP (for v1.4.0: `magpie-v1.4.0.zip`), **not** GitHub's *Source code (zip)*. In the manager, choose **Modules → Install from storage** and select the ZIP without unpacking it. Flashing doesn't download the gateway. The reboot activates the module and its DNS overlay. [How to verify the ZIP](docs/operations.en.md#install-or-roll-back-the-gateway-binary).
-2. **Install the gateway binary.** Open the module's **Action** button. On a fresh install it shows the version, source and download size. Tap it again within **10 minutes** to accept. If a working binary is already present, skip the download. The installer checks the file's size, SHA-256 and reported version before replacing anything.
-3. **Start the service and open Magpie.** In the Action menu, **volume down** moves and **volume up** selects. If the service is stopped, choose **5 · Start**; then choose **6 · Open panel**. If key events are unavailable, use the terminal commands below. A successful binary installation doesn't itself mean the service is running.
-4. **Add your provider.** In Magpie's own panel, sign in to a provider you use or add its API credentials, then enable a chat model. If your provider is already configured, go straight to [connecting a client](#connect-a-client).
+1. **Flash the module and reboot.** Under [Releases → Assets](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest), download the versioned ZIP (`magpie-v1.4.0.zip` for v1.4.0), **not** *Source code (zip)*. [Verify it](docs/operations.en.md#install-or-roll-back-the-gateway-binary), then choose **Modules → Install from storage** and select the ZIP without extracting it. To install the optional tile, press volume up when prompted. Reboot to activate the module and its DNS overlay. Flashing doesn't download the gateway.
+2. **Install the gateway binary.** Skip this step if the binary already works. Otherwise, tap **Action** to review the version, source and download size. Tap again within **10 minutes** to confirm. The installer rereads the manifest, checks the file size and SHA-256 hash, and runs the downloaded binary to verify its version before installing it.
+3. **Start the service and open the panel.** With the binary ready, tap Action to open the menu. **Volume down** moves to the next item; **volume up** selects it. If the service is stopped, choose **5 · Start**. Once the service is running, choose **6 · Open panel**. If the keys don't work, use the terminal instructions below.
+4. **Add a provider.** In Magpie's management panel, sign in to your provider or enter its API credentials, then enable a chat model. If you've already done this, [connect your client](#connect-a-client).
 
 <details>
-<summary>No Action button or readable volume keys? Use a terminal on the phone.</summary>
+<summary>Use a phone terminal if Action is missing or the volume keys don't work</summary>
 
-Check the installed binary:
+Check whether the gateway binary is ready:
 
 ```sh
 su -c 'sh /data/adb/modules/magpie/scripts/install.sh status'
 ```
 
-If it reports `state=ready`, skip straight to starting the service. For `missing` or `broken`, **preview without installing**:
+For `state=ready`, skip to starting the service. For `missing` or `broken`, **preview the download without installing**:
 
 ```sh
 su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 ```
 
-If you accept the download, run `su -c 'sh /data/adb/modules/magpie/scripts/install.sh install --yes'`. This fetches the current manifest and can replace a working binary. Plain `install` is **not** a preview-only command: the terminal and Action button share the same confirmation window.
+To install from the current manifest, run `su -c 'sh /data/adb/modules/magpie/scripts/install.sh install --yes'`. This can replace a working binary. **Use the plan command for previews.** Without `--yes`, `install` shares the Action button's confirmation window and can start the download.
 
-Once the binary is ready:
+Start the service, check its status, then open the panel:
 
 ```sh
 su -c 'sh /data/adb/modules/magpie/scripts/magpie.service start'
@@ -56,46 +56,46 @@ su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
 su -c 'sh /data/adb/modules/magpie/action.sh panel'
 ```
 
-Look for `running (PID …)`. The last command asks the browser to open a verified local panel address without passing it a password. If volume keys can't be read, pressing Action with a working binary **toggles** the service; use explicit commands instead of pressing it to check status.
+Look for `running (PID …)` in the status output. The last command opens the verified local URL without sending the password to your browser. With a working binary but no volume-key input, Action **starts or stops the service**. Use the status command to check without toggling it.
 
 </details>
 
 ## Connect a client
 
-**On the same phone**, add an OpenAI-compatible provider in your chat app. Use the following values with the module's default ports:
+In a chat app **on the gateway phone**, add an OpenAI-compatible provider. With the default port, use:
 
 | Client field | Value |
 | --- | --- |
-| Base URL | `http://127.0.0.1:3425/v1` (omit `/v1` if the client appends it) |
-| API key | `magpie-myapp` works as a local client label. Loopback access does not rely on this label for authentication. |
-| Model | Refresh the catalog and select an actual `id` from `GET /v1/models`. For a routing group, use its name as returned. |
+| Base URL | `http://127.0.0.1:3425/v1` (leave off `/v1` if your client adds it) |
+| API key | A label such as `magpie-myapp` identifies the client. It doesn't authenticate requests from loopback. |
+| Model | Refresh the model list and choose an `id` from `GET /v1/models`. For a routing group, use its returned name. |
 
-Send `hi` and look for **a reply from the model**. A running process, an open panel or even a list of models does not test the provider's credentials and quota. For Anthropic, Gemini or a shell-based client, see [endpoints and working request examples](docs/operations.en.md#verify-a-client-on-the-phone-or-lan).
+Send `hi` and wait for **a reply from the model**. The panel and model list can work even if your provider credentials are invalid or your quota is exhausted. For Anthropic, Gemini or command-line clients, see [endpoints and example requests](docs/operations.en.md#verify-a-client-on-the-phone-or-lan).
 
-**From a tablet or computer:** create an enabled **gateway key** in Magpie first, or run `su -c 'magpie gateway-key add tablet'` on the phone and save the full key privately. Connect both devices to the same trusted Wi-Fi or phone hotspot. In Action, choose **1 · Switch gateway** to select LAN, then **2 · Connection info** to check the actual listeners. Use the **phone's LAN IP** instead of `127.0.0.1` in the client URL and the full gateway key you created, regardless of its name.
+**From a tablet or computer:** create and enable a **gateway key** in Magpie or run `su -c 'magpie gateway-key add tablet'` on the phone. Save the full key privately. Use the same trusted Wi-Fi network or the phone's hotspot. If the phone is in local mode, choose **1** in the Action menu to switch to LAN. Under **2 · Connection info**, verify that only the API listens beyond loopback. Replace `127.0.0.1` in the client with the **phone's LAN IP address** and enter the full key. It needn't be named `Magpie`.
 
 > [!WARNING]
-> From the default settings, the LAN switch binds the API to `0.0.0.0` (all IPv4 interfaces), not just the current Wi-Fi. Traffic uses HTTP; don't forward these ports to the internet. When finished, switch back to local mode and verify that **both** listeners are on loopback. A saved setting isn't proof that a listener changed.
+> With the defaults, LAN mode binds the API to `0.0.0.0` (all IPv4 interfaces, not just Wi-Fi). HTTP is unencrypted; don't forward either port to the internet. After switching back to local mode, check the active listeners, not just the saved settings: **both the API and the panel** should listen only on loopback.
 
 ## Which panel do I need?
 
-**Magpie's management panel (P1)** is where you configure providers, models and gateway keys. **Action → 6** opens it in an external browser. To obtain the verified address without opening the browser, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`. The default is `http://127.0.0.1:3430/`. If no URL is returned, run the self-check; don't enter credentials at a guessed address. If the verified panel asks for its password, use a trusted root file viewer on the phone to read `/data/adb/magpie/data/web.key` (default path). **This is not the client's API key.**
+Use **Magpie's management panel (P1)** for providers, models and gateway keys. **Action → 6** opens it in your browser. To show its verified address, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'` (default: `http://127.0.0.1:3430/`). If it prints nothing, run the self-check; don't sign in at a guessed address. If prompted for a password, read `/data/adb/magpie/data/web.key` (default path) in a trusted root file viewer on the phone. **This isn't the client's API key.**
 
-**The module status page (P2)** shows service and listener information and a log tail, not provider settings or keys. It needs a module WebUI host, such as KernelSU WebUI or WebUI-X. A host with `ksu.exec` can open P1 directly after checking the listener; `#status` keeps it on P2. A snapshot older than five minutes is marked stale, not treated as proof the gateway stopped.
+The **module status page (P2)** shows a service snapshot and recent logs, not provider settings. The API address comes from your configuration; any panel URL was verified when the snapshot was taken. Open P2 in KernelSU WebUI, WebUI-X or another WebUI host. Hosts with `ksu.exec` may open P1 after checking its listener; append `#status` to stay on P2. A snapshot older than five minutes is stale, not proof the service stopped.
 
 <p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="Module status page (P2): service status and API connection information"></a></p>
 
-*An excerpt from an earlier module status page (P2). Select it for the old full screenshot; the current status page does not display keys. Magpie's own interface is shown separately below.*
+*Earlier version of P2. Select the image for the full screenshot. Current snapshots omit keys; review logs before sharing.*
 
 ## Magpie screenshots
 
-These six screenshots of Magpie's management panel show general settings, local masking, the MCP library and gateway updates in one place. Previews keep the entire capture; **select an image to view it at its original size**. The versions, providers, server counts and statistics belong to the captured setup, not to bundled module content or a claim about the latest release.
+These six screenshots show one Magpie setup. **Select a preview to view it at full size.** Providers, server counts and statistics are examples; the version shown may not be the latest.
 
 ### General settings
 
 <p align="center"><a href="docs/screenshots/general.png"><img src="docs/screenshots/previews/general.webp" width="760" alt="Magpie General settings: Providers, Routes, Route Groups and Gateway in the sidebar, with theme, accent color and gateway mode controls"></a></p>
 
-*Wide-screen navigation and appearance settings. Gateway mode changes which panel pages are shown; it is not the module's LAN switch.*
+*Gateway mode changes which pages appear in the management panel. It doesn't turn on LAN access.*
 
 ### Local masking · light and dark
 
@@ -104,7 +104,7 @@ These six screenshots of Magpie's management panel show general settings, local 
 <a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="Dark privacy dashboard: masking statistics, traffic flow and request filters in the same layout as the light view"></a>
 </p>
 
-*Light first, then dark. With [local masking](https://usemagpie.ai/docs/masking) enabled, review matches and request flow. Unmatched text, images and file data still go to the provider.*
+*With [local masking](https://usemagpie.ai/docs/masking) enabled, the dashboard shows request paths and rule matches. Unmatched text, images and file data still reach the provider.*
 
 ### MCP router and library · light and dark
 
@@ -113,47 +113,47 @@ These six screenshots of Magpie's management panel show general settings, local 
 <a href="docs/screenshots/mcp-dark.jpg"><img src="docs/screenshots/previews/mcp-dark.webp" width="300" alt="Dark MCP library: the router toggle, server connection status and available tool counts"></a>
 </p>
 
-*Configure the [MCP router](https://usemagpie.ai/docs/mcp-router) under Library → MCP servers. Its address goes in the client's Streamable HTTP MCP settings, not the model Base URL. Add your own servers; they are not included with the module.*
+*Under Library → MCP servers, configure the [MCP router](https://usemagpie.ai/docs/mcp-router) with your own servers; none are bundled. Enter the router address in your client's Streamable HTTP MCP settings, not the model's Base URL field.*
 
 ### About and updates
 
 <p align="center"><a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie About settings: gateway version, automatic updates, release channel, download mirror and update source"></a></p>
 
-*These controls update the Magpie gateway and choose its channel. Update the Android module ZIP separately through your root manager.*
+*The update channel here applies to the gateway. Update the Android module separately through your root manager.*
 
 ## Daily use and configuration
 
-- **Service controls:** Action **3** restarts, **4** stops, **5** starts and **7** exits. For scripts or Tasker, use the [explicit shell commands](docs/operations.en.md#control-the-service-from-a-shell-or-tasker).
-- **Quick Settings:** During flashing, volume up opts in; volume down skips and cancels an earlier pending install. A 15-second timeout makes no new request. If you opt in, open the tile app to grant root, then add **Magpie** in the Quick Settings editor. Long-press the tile to reopen its settings, even if you hid its launcher icon. [Tile details (Chinese)](tile-app/README.md).
-- **Listen addresses and DNS:** Edit the persistent `/data/adb/magpie/scripts/magpie.config`, not the module's [bundled defaults](scripts/magpie.config). `MAGPIE_ADDR` controls the API, `MAGPIE_WEB_ADDR` the panel and `MAGPIE_DNS` the gateway's DNS servers. Keep the panel explicitly on loopback when sharing the API. This is a **root shell file**: keep it trusted and mode `0600`. Restart the service to apply listener or DNS changes. [All settings and when to reboot](docs/operations.en.md#change-listeners-and-runtime-settings).
-- **Updates and removal:** Update the **module** through the manager's [update channel](update.json); for the **gateway** use `su -c 'magpie update check'` or `su -c 'magpie update'`. Removing the module through the manager normally preserves `/data/adb/magpie`, including your providers and keys. If an old setup stores data under `/data/adb/modules/magpie`, [back it up and migrate it **before** updating or removing](docs/operations.en.md#keep-your-data-when-updating-or-removing-the-module).
+- **Service controls:** In the Action menu, **3** restarts the service, **4** stops it, **5** starts it and **7** exits the menu. In a terminal or Tasker, use the [service commands](docs/operations.en.md#control-the-service-from-a-shell-or-tasker).
+- **Quick Settings tile:** When prompted during flashing, press volume up to install or volume down to skip and cancel any pending tile install. A 15-second timeout leaves any earlier request unchanged. Once installed, open the tile app, grant root access and add **Magpie** in Quick Settings. Long-press the tile for its settings, even if the launcher icon is hidden. [Tile guide (Chinese)](tile-app/README.md).
+- **Listening addresses and DNS:** Edit `/data/adb/magpie/scripts/magpie.config`, not the [bundled template](scripts/magpie.config). `MAGPIE_ADDR` sets the API address, `MAGPIE_WEB_ADDR` the panel address and `MAGPIE_DNS` the DNS servers. When sharing the API, set the panel explicitly to loopback. A **root shell** executes this file: use only trusted content and keep its permissions at `0600`. Restart the service after changing addresses or DNS. [Configuration guide](docs/operations.en.md#change-listeners-and-runtime-settings).
+- **Updates and removal:** Your root manager uses the [update channel](update.json) for the **module**. For the **gateway**, check with `su -c 'magpie update check'` and update with `su -c 'magpie update'`. Removing the module normally leaves your data, including providers and keys, in `/data/adb/magpie`. If an older setup stores data under `/data/adb/modules/magpie`, [back it up and migrate it **before** updating or removing the module](docs/operations.en.md#keep-your-data-when-updating-or-removing-the-module).
 
 ## Troubleshooting
 
-Start with the ten-part, read-only self-check. It distinguishes what is configured from what is actually listening:
+Run the ten read-only checks on the phone to see how the configured addresses compare with the active listeners:
 
 ```sh
 su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 ```
 
-| Symptom | First thing to check |
+| Symptom | What to check |
 | --- | --- |
-| Module installed, gateway stopped | Check `install.sh status`. A missing binary is expected after a fresh flash. If it is ready, use **Action → 5** and inspect `/data/adb/magpie/run/magpie.log`. |
-| Phone works, tablet times out or gets 401 | Check `[7/10]` for the **actual** API listener and use the phone's LAN IP. For 401, use a full enabled **gateway key**, not `web.key` or a masked value. |
-| Models are listed, but chat fails | Check provider sign-in, available quota and the exact catalog ID. For 404, check you haven't doubled `/v1` or used the wrong protocol. |
-| DNS errors mentioning `[::1]:53` | Read the nameservers shown in `[8/10]` for the active `/etc/resolv.conf`. Reboot after flashing; the module doesn't run a DNS server on port 53. |
-| Stale status page or tile | P2 is a snapshot; read the service status directly. For a tile, expand Quick Settings, then check `[9/10]` for root access or a frozen app. |
+| Module installed, but gateway not running | Run `install.sh status`. A missing binary is normal after a fresh flash. If the binary is ready, choose **Action → 5** to start it and check `/data/adb/magpie/run/magpie.log`. |
+| Phone connects, but tablet times out or gets a 401 | Check the **active API listener** in `[7/10]` and the phone's LAN IP in your client. For a 401, enter the full value of an enabled **gateway key**, not `web.key` or a masked key. |
+| Model list loads, but chat fails | Check the provider login, remaining quota and exact model ID. For a 404, check the protocol and make sure the client hasn't added `/v1` twice. |
+| DNS connection refused at `[::1]:53` | See which nameservers `[8/10]` finds in `/etc/resolv.conf`. Reboot after flashing so the DNS configuration takes effect. The module doesn't run a DNS server on port 53. |
+| Status page or tile is out of date | P2 shows a snapshot; use the service status command for a live check. For a stale tile, open Quick Settings, then check `[9/10]` for root access and whether the tile app is frozen. |
 
-[More diagnostics and log locations](docs/operations.en.md#diagnose-problems-with-the-self-check-and-logs). For a module problem, [open an issue](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose) with the module version, Android version, device, root manager/version and redacted self-check output. **Remove API keys, panel passwords and `?k=` links from logs and screenshots.** Report provider, model or account problems to [upstream Magpie](https://github.com/yetone/magpie/issues).
+For more symptoms and log locations, see the [diagnostics guide](docs/operations.en.md#diagnose-problems-with-the-self-check-and-logs). When [reporting a module issue](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose), include your device model, Android and module versions, root manager name and version, and redacted self-check output. **Remove API keys, panel passwords and links containing `?k=` from logs and screenshots.** Report provider, model or account issues to [upstream Magpie](https://github.com/yetone/magpie/issues).
 
 ## Development and contributions
 
-Start with the [boot watchdog](service.sh) and [service controller](scripts/magpie.service). The [binary installer](scripts/install.sh) handles first-time downloads; the [module status page](webroot/index.html) and [tile](tile-app/) are separate interfaces to the running service.
+The [boot watchdog](service.sh) monitors the gateway; the [service controller](scripts/magpie.service) starts and stops it. The [installer](scripts/install.sh) downloads the binary. The [status page](webroot/index.html) shows a snapshot; the [Quick Settings tile](tile-app/) lets you start or stop the service.
 
-On Linux, use Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL, then run `sh tests/run-all.sh`. The Shell suites cover **801 assertions total**. The same command runs **453 JVM cases**, 155 Python tests and 13 WebUI tests; these are not device compatibility results. See the [test guide (Chinese)](tests/README.md) for tools, fixtures and coverage.
+On Linux, `sh tests/run-all.sh` requires Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL. It runs the shell suites (**801 assertions total**), **453 JVM cases**, 155 Python tests and 13 WebUI tests. These are host tests, not device compatibility checks. See the [test guide (Chinese)](tests/README.md) for dependencies, fixtures and coverage.
 
-To build a module ZIP, run `sh build.sh dist` with `MAGPIE_KEYSTORE` and `MAGPIE_KS_PASS` set for your **own** test key, or supply a matching pre-signed `magpie-tile.apk` at the repository root. A clean clone includes neither. See the [tile build guide (Chinese)](tile-app/README.md#构建) and [release verification policy (Chinese)](docs/release-policy.md). Never commit credentials or distribute a test-signed build as an official release.
+To build the module ZIP, set `MAGPIE_KEYSTORE` and `MAGPIE_KS_PASS` for **your own test signing key**, or put a `magpie-tile.apk` with the expected version and signature in the repository root. A fresh clone includes neither. Run `sh build.sh dist`; see the [tile build guide (Chinese)](tile-app/README.md#构建) and [release verification policy (Chinese)](docs/release-policy.md). Don't commit credentials or distribute a test-signed build as an official release.
 
-For a bug fix, include the reproduction steps and a regression test; for a documentation change, keep both language versions in sync. [Release history](https://github.com/KANGKKKKKKK/magpie-magisk/releases) · [Changelog (Chinese)](CHANGELOG.md) · [Module issues](https://github.com/KANGKKKKKKK/magpie-magisk/issues).
+Include reproduction steps and a regression test with bug fixes. Keep both languages in sync when editing documentation. [Release history](https://github.com/KANGKKKKKKK/magpie-magisk/releases) · [Changelog (Chinese)](CHANGELOG.md) · [Module issues](https://github.com/KANGKKKKKKK/magpie-magisk/issues).
 
-The module is [MIT licensed](LICENSE). The separately distributed [Magpie gateway](https://usemagpie.ai) belongs to its upstream authors. Earlier script and documentation work was assisted by [DeepSeek](https://github.com/deepseek-ai).
+The Android module uses the [MIT license](LICENSE). The [Magpie gateway](https://usemagpie.ai) is distributed separately and belongs to its upstream authors. [DeepSeek](https://github.com/deepseek-ai) helped with early scripts and documentation.
