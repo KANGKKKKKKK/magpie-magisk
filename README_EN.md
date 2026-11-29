@@ -157,3 +157,7 @@ To build the module ZIP, set `MAGPIE_KEYSTORE` and `MAGPIE_KS_PASS` for **your o
 Include reproduction steps and a regression test with bug fixes. Keep both languages in sync when editing documentation. [Release history](https://github.com/KANGKKKKKKK/magpie-magisk/releases) · [Changelog (Chinese)](CHANGELOG.md) · [Module issues](https://github.com/KANGKKKKKKK/magpie-magisk/issues).
 
 The Android module uses the [MIT license](LICENSE). The [Magpie gateway](https://usemagpie.ai) is distributed separately and belongs to its upstream authors. [DeepSeek](https://github.com/deepseek-ai) helped with early scripts and documentation.
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=KANGKKKKKKK/magpie-magisk&type=Date)](https://star-history.com/#KANGKKKKKKK/magpie-magisk&Date)

@@ -157,3 +157,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 修复问题时，请附上复现步骤和回归测试；修改文档时，请同步更新中英文。[历史发行版](https://github.com/KANGKKKKKKK/magpie-magisk/releases) · [变更记录](CHANGELOG.md) · [模块 Issues](https://github.com/KANGKKKKKKK/magpie-magisk/issues)。
 
 Android 模块采用 [MIT 许可证](LICENSE)。[Magpie 网关](https://usemagpie.ai)单独分发，版权归上游作者所有。[DeepSeek](https://github.com/deepseek-ai) 协助了早期的脚本整理和文档撰写。
+
+## Star 历史
+
+[![Star History Chart](https://api.star-history.com/svg?repos=KANGKKKKKKK/magpie-magisk&type=Date)](https://star-history.com/#KANGKKKKKKK/magpie-magisk&Date)
