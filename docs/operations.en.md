@@ -9,6 +9,7 @@ Run these commands in a terminal on the phone. In Tasker's **Run Shell** action 
 ```sh
 su -c 'sh /data/adb/modules/magpie/action.sh status'
 su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'
 su -c 'magpie --version'
 ```
 
@@ -41,7 +42,9 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 
 The file must match the manifest's byte count and SHA-256. The installer also runs the candidate's `--version`: it must succeed and match the declared version before an atomic replacement. A failed preflight leaves the previous binary in place and may leave `bin/magpie.rejected` for inspection. If the final path check or the write to `install-info.txt` fails, the installer attempts to restore the previous binary and record. If verification keeps failing, stop and check the source. The digest and version come from the same HTTPS manifest; **this is not independent upstream GPG signature verification**.
 
-**Verify the module ZIP separately.** Get the ZIP, `SHA256SUMS` and `provenance.sigstore.json` from the same [module release](https://github.com/KANGKKKKKKK/magpie-magisk/releases). Before flashing, run `sha256sum -c SHA256SUMS`, then use that release's `gh attestation verify` command to check the ZIP against the expected tag, commit and signing workflow. The APK signature covers the tile, not the root scripts in the ZIP. Don't assume the manager verifies the entire ZIP. See the [release policy](release-policy.md) (Chinese).
+### Verify the module ZIP
+
+Get the ZIP, `SHA256SUMS` and `provenance.sigstore.json` from the same [module release](https://github.com/KANGKKKKKKK/magpie-magisk/releases). Before flashing, run `sha256sum -c SHA256SUMS`, then use that release's `gh attestation verify` command to check the ZIP against the expected tag, commit and signing workflow. The APK signature covers the tile, not the root scripts in the ZIP. Don't assume the manager verifies the entire ZIP. See the [release policy](release-policy.md) (Chinese).
 
 ## Keep your data when updating or removing the module
 
@@ -148,3 +151,5 @@ su -c 'tail -n 40 /data/adb/magpie/run/watchdog.log'
 - **HTTPS certificate errors:** At `[6/10]`, inspect `data/certs/ca-bundle.crt`. Service startup and CLI invocations check a fingerprint of the Android system and Conscrypt APEX CA directories. A missing bundle or changed fingerprint triggers a rebuild; a failed rebuild keeps the old bundle. Check the system trust store, device clock and logs rather than disabling TLS verification.
 
 In the module directory, `webroot/status.json` is a credential-free snapshot and `webroot/lastlog.txt` a best-effort redacted log tail, both mode `0600`. A new snapshot is normally written about every 2½ minutes at the default interval. A sample older than five minutes, an unknown timestamp or a failed read isn't current status. A longer watchdog interval can make a healthy service's snapshot appear stale. Review logs and screenshots before sharing: remove keys, panel passwords, URLs containing `?k=`, and private addresses.
+
+For the current distinction between the management panel and the module status page, see [Which panel do I need?](../README_EN.md#which-panel-do-i-need). **Historical references only:** management panel ([detail](previews/management.png) · [full capture](panel-magpie.jpg)); module status page ([detail](previews/status.png) · [full capture](panel.png)). The current status page does not offer the key controls visible in the old capture.

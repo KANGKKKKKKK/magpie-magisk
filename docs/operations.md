@@ -9,6 +9,7 @@
 ```sh
 su -c 'sh /data/adb/modules/magpie/action.sh status'
 su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'
 su -c 'magpie --version'
 ```
 
@@ -41,7 +42,9 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 
 文件大小和 SHA-256 必须与清单一致；还会实际运行候选的 `--version`，退出成功且版本相符才原子替换。预检失败不动旧本体，可能留下 `bin/magpie.rejected`。正式路径复检或写 `install-info.txt` 失败会尝试恢复替换前的文件和记录。反复校验不符就停下核对来源，不要跳过校验。摘要和版本来自同一 HTTPS 清单，**不是独立的上游 GPG 签名验证**。
 
-**模块 ZIP 另行验真。** 从[模块 Releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases) 下载同版 ZIP、`SHA256SUMS` 和 `provenance.sigstore.json`。刷入前先用 `sha256sum -c SHA256SUMS` 核对，再用该版发布说明的 `gh attestation verify` 命令核验 ZIP 的 tag、提交和签名工作流。APK 签名只覆盖磁贴，不覆盖 ZIP 中的 root 脚本；不要假定管理器会代验整包。见[发布策略](release-policy.md)。
+### 校验模块 ZIP
+
+从[模块 Releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases) 下载同版 ZIP、`SHA256SUMS` 和 `provenance.sigstore.json`。刷入前先用 `sha256sum -c SHA256SUMS` 核对，再用该版发布说明的 `gh attestation verify` 命令核验 ZIP 的 tag、提交和签名工作流。APK 签名只覆盖磁贴，不覆盖 ZIP 中的 root 脚本；不要假定管理器会代验整包。见[发布策略](release-policy.md)。
 
 ## 在更新或移除模块前保留数据
 
@@ -148,3 +151,5 @@ su -c 'tail -n 40 /data/adb/magpie/run/watchdog.log'
 - **HTTPS 证书出错：** `[6/10]` 看 `data/certs/ca-bundle.crt`。服务启动或调用 CLI 时会检查 Android 系统及 Conscrypt APEX 证书目录的指纹，缺包或指纹改变就重建。重建失败会保留旧包；检查系统证书、设备时间和日志，不要关闭 TLS 校验。
 
 模块目录里的 `webroot/status.json` 是不含凭据的状态快照，`webroot/lastlog.txt` 是尽力脱敏的日志尾，两者权限均为 `0600`。默认约每 2.5 分钟生成新快照；超过 5 分钟、时间未知或读取失败都不能当成实时状态。调长巡检间隔也可能让快照过期，并不代表服务已停。反馈前再检查并遮盖密钥、面板密码、带 `?k=` 的链接及私有地址。
+
+两个面板现在分别管什么，见[该打开哪个面板？](../README.md#该打开哪个面板)。**以下仅供历史对照：**本体管理面板（[局部](previews/management.png) · [全图](panel-magpie.jpg)）；模块状态页（[局部](previews/status.png) · [全图](panel.png)）。旧状态页截图中的密钥操作不适用于当前版本。
