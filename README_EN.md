@@ -1,10 +1,12 @@
 # <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="40" height="40" alt="Magpie tile icon"> Magpie for Android
 
-**English** · [简体中文](README.md) · [![CI on main](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml)
+**English** · [简体中文](README.md)
+
+[![Release](https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=flat-square&label=release)](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=flat-square)](LICENSE) [![Android arm64](https://img.shields.io/badge/platform-Android%20%7C%20arm64-3DDC84?style=flat-square)](#before-you-install) [![Root module](https://img.shields.io/badge/type-Root%20module-6C5CE7?style=flat-square)](#before-you-install)
 
 [Magpie](https://github.com/yetone/magpie) gives your chat apps one address for the AI providers you use. This root module runs that gateway on an Android phone: configure a provider once in Magpie, then connect a client on the phone or, if you choose, on your tablet or computer.
 
-**[Download the module](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [First install](#first-install) · [Connect a client](#connect-a-client) · [Troubleshooting](#troubleshooting) · [Operations guide](docs/operations.en.md)
+**[Download the module](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [First install](#first-install) · [Connect a client](#connect-a-client) · [Screenshots](#magpie-screenshots) · [Troubleshooting](#troubleshooting) · [Operations guide](docs/operations.en.md)
 
 - **Leave the terminal closed.** The module starts Magpie at boot and restarts it after an unexpected exit. Stop it yourself and it stays stopped for that boot.
 - **Keep the gateway on the phone.** Both the API and the management panel start on loopback. The LAN switch shares the API only; the panel stays local.
@@ -81,9 +83,43 @@ Send `hi` and look for **a reply from the model**. A running process, an open pa
 
 **The module status page (P2)** shows service and listener information and a log tail, not provider settings or keys. It needs a module WebUI host, such as KernelSU WebUI or WebUI-X. A host with `ksu.exec` can open P1 directly after checking the listener; `#status` keeps it on P2. A snapshot older than five minutes is marked stale, not treated as proof the gateway stopped.
 
-<p><a href="docs/panel-magpie.jpg"><img src="docs/previews/management.png" width="268" alt="Management panel (P1): Magpie’s About page and gateway version"></a> <a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="Module status page (P2): service status and API connection information"></a></p>
+<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="Module status page (P2): service status and API connection information"></a></p>
 
-*Excerpts from earlier versions: management panel first, module status page second. Select an image for the original screenshot. The current status page does not display keys.*
+*An excerpt from an earlier module status page (P2). Select it for the old full screenshot; the current status page does not display keys. Magpie's own interface is shown separately below.*
+
+## Magpie screenshots
+
+These six screenshots of Magpie's management panel show general settings, local masking, the MCP library and gateway updates in one place. Previews keep the entire capture; **select an image to view it at its original size**. The versions, providers, server counts and statistics belong to the captured setup, not to bundled module content or a claim about the latest release.
+
+### General settings
+
+<p align="center"><a href="docs/screenshots/general.png"><img src="docs/screenshots/previews/general.webp" width="760" alt="Magpie General settings: Providers, Routes, Route Groups and Gateway in the sidebar, with theme, accent color and gateway mode controls"></a></p>
+
+*Wide-screen navigation and appearance settings. Gateway mode changes which panel pages are shown; it is not the module's LAN switch.*
+
+### Local masking · light and dark
+
+<p align="center">
+<a href="docs/screenshots/privacy-light.jpg"><img src="docs/screenshots/previews/privacy-light.webp" width="300" alt="Light privacy dashboard: traffic from a client through Magpie to providers, followed by individual masking records"></a>
+<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="Dark privacy dashboard: masking statistics, traffic flow and request filters in the same layout as the light view"></a>
+</p>
+
+*Light first, then dark. With [local masking](https://usemagpie.ai/docs/masking) enabled, review matches and request flow. Unmatched text, images and file data still go to the provider.*
+
+### MCP router and library · light and dark
+
+<p align="center">
+<a href="docs/screenshots/mcp-light.jpg"><img src="docs/screenshots/previews/mcp-light.webp" width="300" alt="Light MCP library: the hub address, on-demand tools and code mode, followed by configured servers"></a>
+<a href="docs/screenshots/mcp-dark.jpg"><img src="docs/screenshots/previews/mcp-dark.webp" width="300" alt="Dark MCP library: the router toggle, server connection status and available tool counts"></a>
+</p>
+
+*Configure the [MCP router](https://usemagpie.ai/docs/mcp-router) under Library → MCP servers. Its address goes in the client's Streamable HTTP MCP settings, not the model Base URL. Add your own servers; they are not included with the module.*
+
+### About and updates
+
+<p align="center"><a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie About settings: gateway version, automatic updates, release channel, download mirror and update source"></a></p>
+
+*These controls update the Magpie gateway and choose its channel. Update the Android module ZIP separately through your root manager.*
 
 ## Daily use and configuration
 
