@@ -478,13 +478,16 @@ for (var i = 0; i < copyBtns.length; i++) {
 }
 
 /* ---------- P1：每次进入都向控制器现取；带密码的结果仅用于这一次同窗口跳转 ---------- */
+// 自动进入用只读的 webui-url：服务没在跑就留在 P2，不替用户拉起进程。
+// 用户点了按钮才用 open-panel，它会把没在跑的服务启动起来——自启关闭时的主要入口。
 var P1_CMD = 'sh /data/adb/modules/magpie/scripts/magpie.service webui-url';
+var P1_CMD_USER = 'sh /data/adb/modules/magpie/scripts/magpie.service open-panel';
 var attempt = null, serial = 0, autoTried = false;
 function hasBridge() { return typeof ksu !== 'undefined' && ksu && typeof ksu.exec === 'function'; }
 function updateOpenButton() {
   var b = $('btnOpen'), supported = hasBridge();
   b.disabled = !supported || !!attempt;
-  b.textContent = attempt ? '正在核验本体面板…' : supported ? '核验并进入本体面板' : '当前宿主不支持直接进入';
+  b.textContent = attempt ? '正在核验本体面板…' : supported ? '进入本体面板（未运行会先启动）' : '当前宿主不支持直接进入';
 }
 function cancelP1() {
   if (!attempt) return;
@@ -516,7 +519,7 @@ function openP1(auto) {
   };
   a.timer = setTimeout(fail, 10000);
   try {
-    var result = ksu.exec(P1_CMD, '{}', a.name);
+    var result = ksu.exec(auto ? P1_CMD : P1_CMD_USER, '{}', a.name);
     // 原生契约以命名回调为准；若宿主还返回 Promise，接住拒绝，但不从它取登录链接。
     if (result && typeof result.then === 'function') result.then(null, fail);
   } catch (e) { fail(); }

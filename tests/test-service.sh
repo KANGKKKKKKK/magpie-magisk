@@ -893,6 +893,8 @@ _out=$(sh "$B/scripts/magpie.service" panel-url 2>&1); _rc=$?
 mkdir -p "$B/data"; printf 'abcdef0123456789abcdef0123456789\n' > "$B/data/web.key"
 _out=$(sh "$B/scripts/magpie.service" webui-url 2>&1); _rc=$?
 [ "$_rc:$_out" = '0:http://[::1]:3430/?k=abcdef0123456789abcdef0123456789' ] && ok "webui-url 只在已核验地址上附带访问密码" || bad "webui-url 不正确：$_rc $_out"
+_out=$(sh "$B/scripts/magpie.service" open-panel 2>&1); _rc=$?
+[ "$_rc:$_out" = '0:http://[::1]:3430/?k=abcdef0123456789abcdef0123456789' ] && ok "服务已在运行时 open-panel 直接给出面板地址" || bad "open-panel 输出不正确：$_rc $_out"
 printf 'bad key\n' > "$B/data/web.key"
 _out=$(sh "$B/scripts/magpie.service" webui-url 2>&1); _rc=$?
 [ "$_rc" -ne 0 ] && [ -z "$_out" ] && ok "密码格式异常时 webui-url 不输出" || bad "webui-url 输出了异常密码：$_out"

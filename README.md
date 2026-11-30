@@ -81,7 +81,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 **Magpie 管理面板**（P1）用来配置供应商、模型和网关密钥。选「执行」→ **6** 可在浏览器中打开。只想查地址时，运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`（默认 `http://127.0.0.1:3430/`）。没有返回地址就先自检，不要猜地址登录。若面板要求密码，请在手机上用可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。**它不是客户端的 API 密钥。**
 
-**模块状态页**（P2）显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开 P2。支持 `ksu.exec` 的宿主核验监听后可能直接进入 P1；在地址末尾加 `#status` 可留在 P2。快照超过五分钟只表示信息过期，不代表服务已停止。
+**模块状态页**（P2）显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开 P2。支持 `ksu.exec` 的宿主核验监听后可能直接进入 P1；在地址末尾加 `#status` 可留在 P2。服务没在跑时页面只停在 P2，点页面上的**进入本体面板**会先启动服务再进入（`MAGPIE_AUTOSTART=0` 时这是主要入口，不影响开机自启）。快照超过五分钟只表示信息过期，不代表服务已停止。
 
 <p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页（P2）：运行状态和 API 接入信息"></a></p>
 

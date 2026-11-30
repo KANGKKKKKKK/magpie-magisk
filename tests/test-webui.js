@@ -204,7 +204,9 @@ test('P1 auto/manual use only the fresh controller callback; no DOM, copy or sto
   for (const [hash, base] of [['', bare], ['#status', 'http://[::1]:1/'], ['#status', 'http://127.7.0.42:65535/']]) {
     const a = app({bridge: true, hash}); a.request().reply(snapshot({webUrl: ''}));
     if (hash) { assert.equal(a.commands.length, 0); a.ids.btnOpen.click(); }
-    const c = a.command(); assert.equal(c.cmd, 'sh /data/adb/modules/magpie/scripts/magpie.service webui-url');
+    // 自动进入走只读的 webui-url；用户点按钮才走 open-panel（未运行时先启动服务）
+    const c = a.command();
+    assert.equal(c.cmd, 'sh /data/adb/modules/magpie/scripts/magpie.service ' + (hash ? 'open-panel' : 'webui-url'));
     assert.equal(c.opts, '{}'); a.ids.btnOpen.click(); assert.equal(a.commands.length, 1);
     assert.ok(a.ids.btnOpen.disabled); assert.match(a.text('btnOpen'), /正在核验/);
     a.tick(5000); a.request().error(); assert.match(a.text('btnOpen'), /正在核验/);
