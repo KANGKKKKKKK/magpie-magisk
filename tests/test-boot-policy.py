@@ -303,6 +303,14 @@ esac''')
         self.assertEqual((len(self.lines("attempts")), self.lines("delays"), self.lines("verbs")),
                          (2, ["30"], ["auto-start"]))
 
+    def test_autostart_off_skips_controller_and_watchdog(self):
+        # MAGPIE_AUTOSTART=0：开机脚本仍会建 run 与日志，但不调控制器、不巡检。
+        self.conf.write_text(f'magpie_path="{self.owned}"\nMAGPIE_AUTOSTART="0"\n')
+        self.spawn(self.boot)
+        log = self.run_dir / "watchdog.log"
+        self.until(lambda: log.exists() and "MAGPIE_AUTOSTART=0" in log.read_text())
+        self.assertEqual(self.lines("verbs"), [])
+
     def test_lock_serializes_the_whole_retry_batch(self):
         self.pending.touch()
         first = self.spawn(self.worker, AT_DELAY="gate", SUCCEED_ON="2")

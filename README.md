@@ -126,6 +126,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 - **启停服务**：「执行」菜单中，**3** 重启服务，**4** 停止，**5** 启动，**7** 退出菜单。终端或 Tasker 请用[服务控制命令](docs/operations.md#用终端或-tasker-控制服务)。
 - **控制中心磁贴**：刷入时按音量上选装，按音量下跳过并取消之前的补装请求。15 秒内不按键，原有选择不变。装好后打开磁贴应用，授予 root 权限，再到控制中心添加 **Magpie**。即使隐藏了桌面图标，也能长按磁贴打开设置。[磁贴说明](tile-app/README.md)。
 - **监听地址与 DNS**：修改 `/data/adb/magpie/scripts/magpie.config`，不要改[模块模板](scripts/magpie.config)。`MAGPIE_ADDR` 设置 API 地址，`MAGPIE_WEB_ADDR` 设置面板地址，`MAGPIE_DNS` 设置 DNS 服务器。共享 API 时，把面板明确设为回环地址。配置由 **root shell** 执行，只写入可信内容，权限保持为 `0600`。修改地址或 DNS 后请重启服务。[配置说明](docs/operations.md#修改监听地址与运行参数)。
+- **不要开机自启**：把 `MAGPIE_AUTOSTART` 设为 `0`，重启后不拉起网关也不跑巡检，需要时点磁贴或用 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service start'`。
 - **更新与移除**：root 管理器通过[更新通道](update.json)更新**模块**。**网关本体**用 `su -c 'magpie update check'` 检查更新，用 `su -c 'magpie update'` 更新。移除模块通常会保留 `/data/adb/magpie` 中的配置、密钥等数据。旧版若把数据放在 `/data/adb/modules/magpie` 下，务必[先备份并迁移，再更新或移除模块](docs/operations.md#在更新或移除模块前保留数据)。
 
 ## 自检与排障

@@ -75,9 +75,12 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 | `MAGPIE_WEB_ADDR` | `127.0.0.1:3430` | 管理面板。留空会继承 API 主机并用 3430 端口；共享 API 时请显式保留回环地址。 |
 | `MAGPIE_DNS` | `223.5.5.5 119.29.29.29 8.8.8.8` | 以空格分隔；错误项会记日志并跳过。若填的地址全部无效，就保留原有 DNS 文件。 |
 | `MAGPIE_ICON` | `1` | 管理器里状态图标显示为方框时，用 `0` 改为文字。 |
+| `MAGPIE_AUTOSTART` | `1` | 设为 `0` 后开机不再拉起网关与看门狗，改用磁贴或 `magpie.service start` 手动开；手动启停不受影响。 |
 | `MAGPIE_WATCH_INTERVAL` | `30` 秒 | 看门狗巡检间隔，建议填正整数秒。连续启动失败会退避，最长 10 分钟。 |
 
 改监听或 DNS 后运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service restart'`。**巡检间隔例外**：看门狗在开机的 `service.sh` 启动时读一次；重启网关不会重读它。修改后重启手机，不要手动再开一个看门狗。
+
+`MAGPIE_AUTOSTART=0` 只是关掉开机这一环：磁贴、`magpie.service start` 和面板照常可用。想知道跳过时发生了什么，看 `watchdog.log` 里那行 `MAGPIE_AUTOSTART=0`。手机上用 `su -c 'magpie accounts add …'` 登录时，模块自带的 `scripts/termux-open-url` 会把授权页开进系统浏览器（命令行包装会把它加进 `PATH`）；装了 Termux 则优先用 Termux 的那份。
 
 安装器也接受临时覆盖：把赋值放在 `sh …/install.sh plan` 前，先核对方案。
 

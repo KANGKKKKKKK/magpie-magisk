@@ -1,0 +1,5 @@
+#!/system/bin/sh
+# magpie 打开登录页时会先找 Termux 的 termux-open-url；手机上通常没装 Termux，
+# 于是登录只能让你手抄链接。用系统的 am 顶上，链接会直接进手机浏览器。
+[ -n "$1" ] || exit 2
+exec am start -a android.intent.action.VIEW -d "$1" >/dev/null 2>&1

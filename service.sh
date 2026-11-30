@@ -25,6 +25,15 @@ else
 fi
 MP=${magpie_path:-/data/adb/magpie}
 
+# 开机是否自动拉起网关。MAGPIE_AUTOSTART=0 时重启后既不自启，也不起看门狗
+# （不起看门狗是关键：否则 30 秒后它又把服务拉回来）。手动启动不受影响。
+magpie_autostart_allowed() {
+  case "$(printf '%s' "${MAGPIE_AUTOSTART:-1}" | tr 'A-Z' 'a-z')" in
+    0 | off | no | false) return 1 ;;
+  esac
+  return 0
+}
+
 # 先校验，再创建 run 或打开日志。库不全时不做无人值守的写操作，也不改配置。
 _NETLIB="$MODDIR/scripts/lib.sh"
 [ -f "$_NETLIB" ] || { echo '! 缺少 scripts/lib.sh，已跳过开机自动操作' >&2; exit 1; }
@@ -180,8 +189,12 @@ seed_user_config() {
   seed_user_config
   install_pending_tile_app >>"$WATCH_LOG" 2>&1 &
   rotate_log "$MP/run/magpie.log"
-  # 启动日志留在看门狗日志里，否则开机时 stdout 直接丢弃
-  sh "$MODDIR/scripts/magpie.service" auto-start >>"$WATCH_LOG" 2>&1
+  if magpie_autostart_allowed; then
+    # 启动日志留在看门狗日志里，否则开机时 stdout 直接丢弃
+    sh "$MODDIR/scripts/magpie.service" auto-start >>"$WATCH_LOG" 2>&1
+  else
+    echo "$(date +'%Y-%m-%d %H:%M:%S') MAGPIE_AUTOSTART=0：跳过开机自启，需要时用磁贴或 magpie.service start" >>"$WATCH_LOG" 2>/dev/null
+  fi
 ) &
 
 # 巡检间隔。改这里就够，下面的退避也从它起算。
@@ -211,6 +224,8 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
     _wait=$WATCH_INTERVAL
 
     boot_module_active || exit 0
+    # 关掉开机自启时也不该有巡检：否则被手动停掉的服务会被重新拉起。
+    magpie_autostart_allowed || exit 0
     # 补回消失的目录，但不跟随被替换的目录/日志链接写入、轮转或启动。
     boot_log_paths_safe || { echo "! run 或日志已变更，守护退出：$MP/run" >&2; exit 1; }
     [ -d "$MP/run" ] || mkdir -p "$MP/run" 2>/dev/null

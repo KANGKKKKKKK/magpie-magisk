@@ -20,6 +20,10 @@ while [ -L "$_self" ]; do
 done
 _SD=$(cd "$(dirname "$_self")" 2>/dev/null && pwd)
 [ -n "$_SD" ] || _SD=/data/adb/magpie/scripts
+# 登录时 magpie 会调 termux-open-url 开系统浏览器，手机上通常没装 Termux。
+# 模块自带一份垫片（scripts/termux-open-url），追加进 PATH；装了 Termux 仍优先用它那份。
+PATH="$PATH:$_SD"
+export PATH
 [ -f "$_SD/lib.sh" ] && . "$_SD/lib.sh" 2>/dev/null
 
 
