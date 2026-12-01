@@ -72,6 +72,7 @@ public class LauncherTest {
         ArrayList<LauncherIcon.Outcome> replies=new ArrayList<>();
         switch(choice){
           case "no-tile": Shell.next=new Shell.Result(false,"no_tile",""); break;
+          case "unknown-layout": Shell.next=new Shell.Result(false,"tile_unknown",""); break;
           case "timeout": Shell.next=new Shell.Result(false,"hidden","command timed out"); break;
           case "pm-denied": c.pm.deny=true; break;
         }
@@ -79,6 +80,7 @@ public class LauncherTest {
             LauncherIcon.setHidden(c,true,replies::add);
             Shell.completeNewest();
             LauncherIcon.Outcome want = choice.equals("no-tile") ? LauncherIcon.Outcome.ADD_TILE_FIRST
+                    : choice.equals("unknown-layout") ? LauncherIcon.Outcome.TILE_PLACEMENT_UNKNOWN
                     : choice.equals("pm-denied") ? LauncherIcon.Outcome.SAVED_NOT_APPLIED
                     : LauncherIcon.Outcome.UNCONFIRMED;
             check(replies.size()==1 && replies.get(0)==want,"wrong outcome: "+replies);
@@ -134,6 +136,9 @@ class LauncherRegression(unittest.TestCase):
 
     def test_hiding_requires_placed_tile(self):
         self.check_case("no-tile")
+
+    def test_unknown_placement_has_distinct_feedback_and_keeps_entry(self):
+        self.check_case("unknown-layout")
 
     def test_timeout_never_changes_alias(self):
         self.check_case("timeout")

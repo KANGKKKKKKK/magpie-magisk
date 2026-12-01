@@ -359,6 +359,7 @@ public class MainActivity extends Activity {
                 refreshLauncherToggle();
                 switch (result) {
                     case ADD_TILE_FIRST: showLauncherNote(R.string.launcher_add_tile_first); break;
+                    case TILE_PLACEMENT_UNKNOWN: showLauncherNote(R.string.launcher_tile_placement_unknown); break;
                     case SAVED_NOT_APPLIED: showLauncherNote(R.string.launcher_change_pending); break;
                     case UNCONFIRMED: showLauncherNote(R.string.launcher_change_unsaved); break;
                     case APPLIED: break;

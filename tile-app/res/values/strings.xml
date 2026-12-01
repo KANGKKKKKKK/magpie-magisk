@@ -17,6 +17,7 @@
     <string name="status_retry_hint">还不能确认服务状态。可刷新重试；如果刚更新，请确认模块和磁贴 App 版本配套。</string>
     <string name="btn_refresh_status">刷新状态</string>
     <string name="launcher_add_tile_first">请先在「控制中心 → 编辑」添加 Magpie 磁贴，再隐藏桌面图标。</string>
+    <string name="launcher_tile_placement_unknown">无法确认主用户的控制中心是否已添加 Magpie 磁贴，桌面图标未隐藏。如果已经添加，请运行「自查」并反馈系统版本。</string>
     <string name="launcher_change_unsaved">未能确认桌面图标设置，请核对 root 授权和模块版本后重试。</string>
     <string name="launcher_change_pending">偏好已保存，但系统未能切换桌面图标，请稍后重试。</string>
 

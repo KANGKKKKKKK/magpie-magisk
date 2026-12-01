@@ -136,7 +136,7 @@ final class SelfCheck {
         String installed = get("installed");
         if ("0".equals(installed)) {
             out.add("✗ 未检测到磁贴 App 的安装记录");
-            out.add("　请确认 App 是否安装在当前用户");
+            out.add("　请确认 App 是否安装在系统主用户（User 0）");
             return out;
         }
         if (!"1".equals(installed)) {
@@ -156,7 +156,7 @@ final class SelfCheck {
             out.add("　点一次磁贴，在弹窗里允许");
         } else {
             // Magisk/sqlite 是可选项，其他 root 方案下不可用并非自查失败。
-            out.add("· Magisk 授权记录未知（非 Magisk 或查询不可用），跳过该项");
+            out.add("· Magisk 授权记录未知，不代表 KernelSU / APatch 未授权");
         }
 
         String inqs = get("inqs");

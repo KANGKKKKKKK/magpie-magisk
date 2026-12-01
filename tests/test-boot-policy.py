@@ -283,13 +283,30 @@ esac''')
         self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], ["visible"]))
 
     def test_hide_requires_exact_user_zero_tile_and_a_successful_query(self):
-        for qs, rc, out in (("wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)", "0", "no_tile"),
-                            ("custom(com.ruin.magpie.tile/.MagpieTileService)", "1", "")):
+        for qs, rc, exit_code, out in (("wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)", "0", 3, "no_tile"),
+                                      ("custom(com.ruin.magpie.tile/.MagpieTileService)", "1", 4, "tile_unknown"),
+                                      ("null", "0", 4, "tile_unknown")):
             res = self.save_launcher("hidden", QS=qs, QS_RC=rc)
-            self.assertNotEqual(res.returncode, 0)
-            self.assertEqual(res.stdout.strip(), out)
+            self.assertEqual((res.returncode, res.stdout.strip()), (exit_code, out))
             self.assertFalse((self.owned / ".tile_launcher_state").exists())
         self.assertEqual(self.lines("hidden"), [])
+
+    def test_hide_accepts_trimmed_exact_tile_names(self):
+        for component in (".MagpieTileService", "com.ruin.magpie.tile.MagpieTileService"):
+            with self.subTest(component=component):
+                qs = f" wifi,\tcustom(com.ruin.magpie.tile/{component}) ,bt\r"
+                result = self.save_launcher("hidden", QS=qs)
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, "hidden"))
+                self.assertEqual((self.owned / ".tile_launcher_state").read_text(), "hidden\n")
+
+    def test_boot_unknown_layout_does_not_touch_component_or_preference(self):
+        self.assertEqual(self.save_launcher("hidden").returncode, 0)
+        pref = self.owned / ".tile_launcher_state"
+        for qs in ("null", "default,wifi", "", "Error: denied"):
+            with self.subTest(qs=qs):
+                self.job(QS=qs)
+                self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], []))
+                self.assertEqual(pref.read_text(), "hidden\n")
 
     def test_boot_with_tile_removed_recovers_launcher(self):
         self.assertEqual(self.save_launcher("hidden").returncode, 0)

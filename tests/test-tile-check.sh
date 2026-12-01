@@ -20,17 +20,22 @@ sed -e "s#/data/adb/modules#$FIX/modules#g" \
     -e "s#/proc#$FIX/proc#g" \
     -e "s#/data/system#$FIX/system#g" \
     "$SRCDIR/scripts/tile-check.sh" > "$B/check.sh"
+cp "$SRCDIR/scripts/tile-app.sh" "$B/tile-app.sh" || exit 1
 
 cat > "$B/bin/pm" <<'MOCK'
 #!/bin/sh
+[ "$*" = 'list packages -U --show-versioncode --user 0 com.ruin.magpie.tile' ] || exit 1
 "$HOST_CAT" "$FIX/packages"
 exit "$PM_RC"
 MOCK
 cat > "$B/bin/settings" <<'MOCK'
 #!/bin/sh
-case "$3" in
-  sysui_qs_tiles) "$HOST_CAT" "$FIX/qs"; exit "$QS_RC" ;;
-  cached_apps_freezer) echo disabled; exit 0 ;;
+case "$*" in
+  '--user 0 get secure sysui_qs_tiles')
+    "$HOST_CAT" "$FIX/qs"
+    if [ -r "$FIX/qs.err" ]; then "$HOST_CAT" "$FIX/qs.err" >&2; fi
+    exit "$QS_RC" ;;
+  'get global cached_apps_freezer') echo disabled; exit 0 ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -154,6 +159,10 @@ build; printf 'Error: service unavailable\n' > "$FIX/packages"; run_check
 expect installed unknown "零退出码的错误文本仍是未知"
 build; printf 'package:com.ruin.magpie.tile versionCode:88\n' > "$FIX/packages"; run_check
 expect installed unknown "缺失 UID 不能当未安装"
+build; printf 'package:com.ruin.magpie.tile versionCode:88 uid:10330 uid:110330\n' > "$FIX/packages"; run_check
+expect installed unknown "歧义 UID 不能误用其他用户的包记录"
+build; printf 'package:com.ruin.magpie.tile versionCode:88 uid:110330\n' > "$FIX/packages"; run_check
+expect installed unknown "不能用非主用户 UID 核对授权或冻结"
 build; printf 'package:com.ruin.magpie.tile uid:10330\n' > "$FIX/packages"; run_check
 expect vcode unknown "缺失版本号保留未知"
 
@@ -165,13 +174,36 @@ expect inqs unknown "settings 失败不能报告未加入"
 build; printf 'Error: denied\n' > "$FIX/qs"; run_check
 expect inqs unknown "settings 错误文本不能报告未加入"
 build; printf 'null\n' > "$FIX/qs"; run_check
-expect inqs 0 "成功读取 null 列表可确定未加入"
+expect inqs unknown "null 可能回落到默认布局，不能报告未加入"
 build; DUMP_RC=1; run_check
 expect painted unknown "dumpsys 失败保留未知"
 build; SQL_RC=1; run_check
 expect magisk unknown "可选 sqlite 失败保留未知"
 build; rm "$B/bin/magisk"; run_check
 expect magisk unknown "未安装 Magisk 也可完成体检，无重依赖"
+expect inqs 1 "没有 Magisk 记录不影响磁贴列表核验"
+
+echo "== User 0 磁贴列表统一判据"
+build; printf ' wifi,\tcustom(com.ruin.magpie.tile/com.ruin.magpie.tile.MagpieTileService) ,bt\r\n' > "$FIX/qs"; run_check
+expect inqs 1 "接受完整组件名及各项首尾空白"
+build; printf 'default, custom(com.ruin.magpie.tile/.MagpieTileService) ,\n' > "$FIX/qs"; run_check
+expect inqs 1 "默认布局和显式磁贴并存时可确认已添加"
+build; printf 'wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)\n' > "$FIX/qs"; run_check
+expect inqs 0 "合法列表中的近似组件不是目标"
+build; printf 'wifi, default, bt\n' > "$FIX/qs"; run_check
+expect inqs unknown "默认布局展开结果未知"
+build; printf 'wifi\ncustom(com.ruin.magpie.tile/.MagpieTileService)\n' > "$FIX/qs"; run_check
+expect inqs unknown "多行或部分输出不能证明已添加"
+build; printf 'Permission denial\n' > "$FIX/qs.err"; run_check
+expect inqs unknown "读到了匹配项目但命令混入诊断仍未知"
+build; mv "$FIX/qs" "$FIX/qs.err"; : > "$FIX/qs"; run_check
+expect inqs unknown "仅标准错误包含目标项不能证明已添加"
+build; printf 'Error:\n' > "$FIX/qs"; run_check
+expect inqs unknown "无正文的错误标签不能当成磁贴列表"
+build; mv "$B/tile-app.sh" "$B/saved-helper.sh"; run_check
+expect inqs unknown "共享判据缺失时不编造结果"
+expect svc running "共享判据缺失不影响独立的服务诊断"
+mv "$B/saved-helper.sh" "$B/tile-app.sh"
 build; : > "$FIX/sql"; run_check
 expect magisk unknown "无策略记录不伪造允许或拒绝"
 

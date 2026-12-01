@@ -259,7 +259,7 @@ public class TileService extends Context {
 package com.ruin.magpie.tile;
 import android.content.Context;
 final class LauncherIcon {
-    enum Outcome { APPLIED, ADD_TILE_FIRST, SAVED_NOT_APPLIED, UNCONFIRMED }
+    enum Outcome { APPLIED, ADD_TILE_FIRST, TILE_PLACEMENT_UNKNOWN, SAVED_NOT_APPLIED, UNCONFIRMED }
     static boolean isSupported(Context context) { return false; }
     static Boolean isHidden(Context context) { throw new AssertionError("unexpected launcher read"); }
     static void setHidden(Context context, boolean hidden, Shell.Callback<Outcome> callback) {
