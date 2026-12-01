@@ -43,6 +43,7 @@ public class MagpieTileService extends TileService {
     private boolean listening;
     private long listenEpoch;
     private String paintedState;
+    private boolean retryTap;
 
     /**
      * 拿不到 Tile 对象时的重试间隔。
@@ -66,6 +67,7 @@ public class MagpieTileService extends TileService {
         if (!isCurrentListener()) {
             ++listenEpoch;
             paintedState = null;
+            retryTap = false;
         }
         listening = true;
         currentListener = new WeakReference<>(this);
@@ -83,8 +85,8 @@ public class MagpieTileService extends TileService {
 
     private void readStatus() {
         if (!isCurrentListener()) return;
-        // Keep a known value visible while reading; never invent 'stopped'.
-        render(STATE.lastState() != null ? STATE.lastState() : "working");
+        // A tap that cannot act is read-only and visibly different from a toggle.
+        render(retryTap ? "checking" : STATE.lastState() != null ? STATE.lastState() : "working");
         final long request = STATE.beginRead();
         if (request == -1L) return; // Coalesce repeated SystemUI callbacks.
         Shell.run(Shell.statusCommand(), new Shell.Callback<Shell.Result>() {
@@ -113,8 +115,8 @@ public class MagpieTileService extends TileService {
     /**
      * 磁贴被移除 / 替换时，让服务自己结束。
      *
-     * <p>注释里写过「收起控制中心就该被销毁」，但实际上系统只在磁贴被移除时
-     * 解绑，单纯收起面板不会 —— 进程会留一阵。这里显式 stopSelf 收干净。
+     * <p>收起面板只表示可能结束本轮监听；解绑、销毁或重建的时机由系统决定。
+     * 不能靠实例是否还活着判断面板是否打开。
      */
     @Override
     public void onTileRemoved() {
@@ -131,7 +133,14 @@ public class MagpieTileService extends TileService {
         final String expected = paintedState;
         final long epoch = listenEpoch;
         final long paint = renderSeq;
-        // 锁屏点按可能延迟到下一次展开。保留点击时实际绘制的状态，而非解锁后的新画面。
+        // 已解锁时不走 SystemUI 的解锁流程：某些系统会因此收起控制中心，
+        // 导致启停回调回来时磁贴已经离开监听期。
+        if (!isLocked()) {
+            applyClick(expected, epoch, paint);
+            return;
+        }
+        // 锁屏点按可能延迟到下一次展开。只使用点击时提交给系统的状态，
+        // 解锁后仍校验监听代次、提交序号和缓存，不能拿新状态反转旧点按。
         unlockAndRun(new Runnable() {
             @Override
             public void run() {
@@ -144,11 +153,13 @@ public class MagpieTileService extends TileService {
         if (!isCurrentListener() || epoch != listenEpoch || STATE.isBusy()) return;
         if (paint != renderSeq || (!"running".equals(expected) && !"stopped".equals(expected))
                 || !expected.equals(STATE.freshState(SystemClock.elapsedRealtime(), CACHE_MS))) {
+            retryTap = true;
             readStatus();
             return;
         }
         final long request = STATE.beginToggle();
         if (request == -1L) return;
+        retryTap = false;
         render("working");
         Shell.run(Shell.toggleIfCommand(expected), new Shell.Callback<Shell.Result>() {
             @Override
@@ -159,7 +170,15 @@ public class MagpieTileService extends TileService {
                     // 失配、旧控制器拒绝以及超时都只重读。不降级到旧 toggle，也不重放动作。
                     STATE.invalidateCache();
                     MagpieTileService listener = currentListener.get();
-                    if (listener != null) listener.readStatus();
+                    if (listener != null) {
+                        // A stale reply guarantees no action was taken; an ambiguous
+                        // timeout does not, so never prompt another tap on that basis.
+                        if (r != null && !r.ok && (r.err == null || r.err.trim().isEmpty())
+                                && r.out != null && r.out.trim().matches("stale (running|stopped)")) {
+                            listener.retryTap = true;
+                        }
+                        listener.readStatus();
+                    }
                 } else {
                     renderCurrent(state);
                 }
@@ -185,6 +204,7 @@ public class MagpieTileService extends TileService {
         listening = false;
         ++listenEpoch;
         paintedState = null;
+        retryTap = false;
         // A late stop/destroy from an older instance must not clear its replacement
         // or invalidate the replacement's pending render retries. Never release busy here.
         if (currentListener.get() == this) {
@@ -257,6 +277,10 @@ public class MagpieTileService extends TileService {
             label = getString(R.string.tile_label);
             sub = getString(R.string.state_unknown);
             tileState = Tile.STATE_INACTIVE;
+        } else if ("checking".equals(state)) {
+            label = getString(R.string.tile_label);
+            sub = getString(R.string.state_checking);
+            tileState = Tile.STATE_UNAVAILABLE;
         } else {
             // working：显示处理中，同时置灰防止连点
             label = getString(R.string.tile_label);
@@ -264,6 +288,9 @@ public class MagpieTileService extends TileService {
             tileState = Tile.STATE_UNAVAILABLE;
         }
 
+        if (retryTap && ("running".equals(state) || "stopped".equals(state))) {
+            sub = getString(R.string.state_retry_tap, sub);
+        }
         tile.setLabel(label);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.setSubtitle(sub);

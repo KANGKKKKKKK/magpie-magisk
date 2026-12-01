@@ -3,7 +3,7 @@
 把 Magpie 的启动/停止放进下拉控制中心。
 
 它不是 magpie 本体，也不代理任何流量——只做一件事：通过 root 调用
-`/data/adb/modules/magpie/scripts/magpie.service toggle-if <running|stopped>`。
+`/data/adb/modules/magpie/scripts/magpie.service toggle-if-verified <running|stopped>`。
 
 ## 为什么需要一个 App
 
@@ -61,7 +61,10 @@ APK 里还有一个与磁贴无关的 `Fetch` 类：设备上没有 curl 时，�
 
 ## 隐藏桌面图标
 
-App 里有个「桌面图标」开关。隐藏之后桌面不再有图标，只剩控制中心磁贴。
+App 里有个「桌面图标」开关。主用户需先把 Magpie 磁贴加到控制中心，才能隐藏桌面图标。
+图标偏好固定保存在 `/data/adb/magpie/.tile_launcher_state`，不随自定义网关目录变化。
+明确选择「显示」会保存 `visible`，所以旧的隐藏标记即使仍在，开机也不再按它重藏图标。
+如果系统没落实已保存的偏好，App 会提示重试。开机时确认磁贴已移除，会恢复桌面入口。
 
 实现方式：桌面入口（`MAIN` + `LAUNCHER`）挂在 `activity-alias`（`.Launcher`）上，
 而不是 `MainActivity` 本身。隐藏 = `setComponentEnabledSetting` 关掉这个 alias。
@@ -93,6 +96,7 @@ adb shell am start -W --user 0 -n com.ruin.magpie.tile/.MainActivity
 `/data/adb` 是 `0700 root`，普通 App 连这一级都进不去，所以读不到
 `/data/adb/magpie/run/` 下的任何东西 —— 「读状态」也只能走 `su`。
 为了不让每次展开控制中心都 fork 一个 su，结果会缓存 5 秒。
+设置页也可点「刷新状态」；只显示最新一次查询的结果，查询失败不会一直停在加载状态。
 
 受管数据目录的 `run/` 使用 `0700`；开机时只修整已核验的模块路径。历史版本留下的权限不代表此版的默认值。
 
@@ -127,18 +131,22 @@ MIUI / HyperOS 上的冻结类模块（本机是 NoActive）会在本 App 空闲
 （NoActive：`whiteUidSet` 加本 App 的 UID，改完重启生效）。
 
 App 侧拿不到 `Tile` 对象时按 60/150/400/900 ms 有限重试；请求代次防止旧查询覆盖新启停结果，忙碌标记防重复点击，完成结果通知当前监听实例。
-未知、失败与停止分开：`su` 超时或无法识别结果时显示「状态未知」，不假称已停止，也不把旧的运行状态作为新结果。
+未知、失败与停止分开：`su` 超时或无法识别结果时显示「状态未知」，不假称已停止，也不把旧的运行状态作为新结果。冻结检测以 `cgroup.events` 的实际状态为准，可识别父级 cgroup 引起的冻结。
 
 
 su 的路径不写死：按 `su`、`/system/bin/su`、`/system/xbin/su`、`/sbin/su`、
 `/debug_ramdisk/su`、`/data/adb/ksu/bin/su`、`/data/adb/ap/bin/su` 的顺序试，
 哪个能跑通就用哪个。
 
-**自定义数据目录的支持范围**：启停和查面板地址都通过模块的 `magpie.service`，使用当前配置。控制器不能核验监听归属时，App 不打开浏览器；能核验时只传无凭据的回环地址（IPv4 或 IPv6）。桌面图标隐藏标记仍固定为 `/data/adb/magpie/run/.tile_launcher_hidden`，这一个设置不跟随自定义数据目录。
+**自定义数据目录的支持范围**：启停和查面板地址都通过模块的 `magpie.service`，使用当前配置。控制器不能核验监听归属时，App 不打开浏览器；能核验时只传无凭据的回环地址（IPv4 或 IPv6）。桌面图标偏好不跟随自定义网关目录，见上文。
 
 ## 点按与兼容性
 
-磁贴只携带点按时实际画出的 `running` / `stopped`，由控制器在持锁状态下比较。画面过期、真实状态不符或旧控制器不认识新命令时，只重新查询，不调用旧的无条件 `toggle`。模块和磁贴请配套更新。
+已解锁时点按不会再请求系统走解锁流程，以免部分系统因此收起控制中心；锁屏点按仍须先解锁。面板收起后，完成结果可以留在进程缓存；下次开始监听时使用仍有效的结果，否则重新查询，不补做上一次点按。
+
+磁贴携带最后一次提交给系统的 `running` / `stopped`，由控制器在持锁状态下比较。画面过期或服务状态已变时，只核对状态，不把同一次点击变成启停；核对后确认状态才提示「请再点一次」。候选进程身份不可读时返回「状态未知」，拒绝条件切换，不猜测启停方向。
+
+磁贴 1.3.2 使用独立的 `tile-status` 和 `toggle-if-verified`；遇到旧控制器不会回退成旧命令。模块和磁贴请配套更新。SystemUI 提交更新是异步的，不保证与实际显示的时刻完全一致。
 
 ## 超时边界
 

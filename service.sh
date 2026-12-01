@@ -109,7 +109,7 @@ install_pending_tile_app() (
   . "$_helper"
   if ! magpie_single_regular_file "$_pending"; then
     # 未选装也可能已有 App 且选择过隐藏；只对账桌面图标，绝不安装。
-    tile_reconcile_launcher .
+    tile_reconcile_launcher
     exit 0
   fi
 
@@ -132,12 +132,12 @@ install_pending_tile_app() (
     if tile_install "$_tile_mod" 8>&-; then
       if rm -f "$_pending"; then tile_log '磁贴 App 已补装'; else tile_log '磁贴 App 已补装，但未能清除补装标记'; fi
       # 覆盖安装可能把隐藏状态复位；延迟成功后也要重新落实一次。
-      tile_reconcile_launcher . 8>&-
+      tile_reconcile_launcher 8>&-
       exit 0
     fi
     if [ "$_delay" = 0 ]; then
       tile_log '磁贴 App 补装失败，将在本次开机再试至多两次'
-      tile_reconcile_launcher . 8>&-
+      tile_reconcile_launcher 8>&-
     fi
   done
   [ -z "$_tile_boot" ] || printf '%s\n' "$_tile_boot" >&8

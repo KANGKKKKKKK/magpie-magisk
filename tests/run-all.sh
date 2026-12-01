@@ -39,6 +39,7 @@ sh tests/check-counts.sh --verbose
 echo
 echo "== 4 宿主 Python 回归（独立于 Shell/JVM 断言总数）"
 python3 tests/test-tile-lifecycle.py
+python3 tests/test-tile-activity.py
 python3 tests/test-launcher.py
 python3 tests/test-doctor-tile.py
 python3 tests/test-release-zip.py

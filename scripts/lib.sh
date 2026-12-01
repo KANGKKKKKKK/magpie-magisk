@@ -258,7 +258,10 @@ magpie_pid_command() (
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
   case "$2" in serve|mcp) ;; *) return 1 ;; esac
   _mp_bin=${3:-${BIN:-${magpie_path:-/data/adb/magpie}/bin/magpie}}
-  _mp_exe=$(readlink "/proc/$1/exe" 2>/dev/null) || return 1
+  # 0 = 身份已确认；1 = 已知不是目标；2 = 候选身份不可核验。
+  # 候选在取样时刚退出也先报不确定，下一次枚举再确认，不把读失败当成停止。
+  _mp_exe=$(readlink "/proc/$1/exe" 2>/dev/null) || return 2
+  [ -n "$_mp_exe" ] || return 2
   _mp_real=$(readlink -f "$_mp_bin" 2>/dev/null) || _mp_real=$_mp_bin
   # 自定义路径可含符号链接；覆盖更新后的进程可能仍持有旧 inode。
   case "$_mp_exe" in
@@ -267,7 +270,11 @@ magpie_pid_command() (
   esac
   # 先把原有换行转成非分隔符，只有 NUL 才能变成 argv 边界；否则 argv[0]
   # 或 CLI 参数里的换行也会冒充 argv[1]。不做 shell 分词或 eval。
-  _mp_cmd=$(tr '\000\n' '\n\001' < "/proc/$1/cmdline" 2>/dev/null) || return 1
+  _mp_cmd=$(tr '\000\n' '\n\001' 2>/dev/null < "/proc/$1/cmdline") || return 2
+  [ -n "$_mp_cmd" ] || return 2
+  # 避免把两次读取间发生的 exec 当作同一个样本；发信号前仍须再次核验。
+  _mp_after=$(readlink "/proc/$1/exe" 2>/dev/null) || return 2
+  [ "$_mp_after" = "$_mp_exe" ] || return 2
   case "$_mp_cmd" in
     *'
 '*) _mp_args=${_mp_cmd#*'
@@ -278,17 +285,40 @@ magpie_pid_command() (
 '*}" = "$2" ]
 )
 
-# 只枚举指定子命令；伪候选、异路径同名进程、已退出/换身份的 PID 均跳过。
-# first 只影响数量，不改变身份标准。子 shell 不污染调用者的循环变量。
+# 只返回已确认属于本模块的 PID。1 表示未找到；2 表示枚举或某个候选不可核验。
+# first 模式有一个确定 PID 就足以证明在运行；全量模式仍输出已确认者，但状态为 2。
 magpie_command_pids() (
-  case "$1" in serve|mcp) ;; *) return 1 ;; esac
-  _mp_rc=1
-  for _mp_pid in $(pidof magpie 2>/dev/null); do
-    magpie_pid_command "$_mp_pid" "$1" || continue
-    echo "$_mp_pid"
-    _mp_rc=0
-    [ "${2:-}" != first ] || return 0
+  case "$1" in serve|mcp) ;; *) return 2 ;; esac
+  # Toybox/BusyBox：无匹配时退出 1 且无输出；失败时的部分输出不能算成功。
+  _mp_list=$(pidof magpie 2>&1)
+  case "$?:$_mp_list" in
+    1:) return 1 ;;
+    0:?*) ;;
+    *) return 2 ;;
+  esac
+  set -f
+  # 参数只用于枚举；不让空白输出或格式错误走到「确认无匹配」。
+  # shellcheck disable=SC2086
+  set -- "$1" "${2:-}" $_mp_list
+  _mp_verb=$1; _mp_mode=$2; shift 2
+  [ "$#" -gt 0 ] || return 2
+  for _mp_pid do
+    case "$_mp_pid" in ''|0|0*|*[!0-9]*) return 2 ;; esac
   done
+  _mp_rc=1
+  _mp_unknown=0
+  for _mp_pid do
+    magpie_pid_command "$_mp_pid" "$_mp_verb"
+    case "$?" in
+      0)
+        printf '%s\n' "$_mp_pid"
+        _mp_rc=0
+        [ "$_mp_mode" != first ] || return 0 ;;
+      1) ;;
+      *) _mp_unknown=1 ;;
+    esac
+  done
+  [ "$_mp_unknown" = 0 ] || return 2
   return "$_mp_rc"
 )
 

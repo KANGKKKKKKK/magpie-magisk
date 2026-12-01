@@ -108,6 +108,7 @@ build() {
   printf 'running (PID 41)\n' > "$FIX/svc"
   printf '0::/uid_10330/pid_11\n' > "$FIX/proc/11/cgroup"
   printf '0\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.freeze"
+  printf 'populated 1\nfrozen 0\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.events"
   cat > "$FIX/modules/magpie/scripts/magpie.service" <<'MOCK'
 #!/bin/sh
 "$HOST_CAT" "$FIX/svc"
@@ -280,6 +281,11 @@ build; rm "$B/bin/awk"; printf '#!/bin/sh\nexit 4\n' > "$B/bin/awk"; chmod 755 "
 expect painted unknown "awk 解析失败时可靠回退 unknown"
 rm "$B/bin/awk"; ln -s "$(command -v awk)" "$B/bin/awk"
 
+build; sed 's/运行中/运行中 · 请再点一次/' "$FIX/dump" > "$FIX/next"; mv "$FIX/next" "$FIX/dump"; run_check
+expect painted 运行中 "二次点按提示不该被当成状态不一致"
+build; sed 's/运行中/正在核对…/' "$FIX/dump" > "$FIX/next"; mv "$FIX/next" "$FIX/dump"; run_check
+expect painted 处理中 "正在核对保留为暂态，不作为服务判断"
+
 echo "== proc / cgroup 未知不会变成零"
 build; rm "$FIX/proc/11/cgroup"; run_check
 expect alive unknown "proc cgroup 读取失败时 alive 未知"
@@ -287,10 +293,10 @@ expect frozen unknown "proc cgroup 读取失败时 frozen 未知"
 build; printf '2:cpu:/uid_10330/pid_11\n' > "$FIX/proc/11/cgroup"; run_check
 expect alive unknown "无法识别的 cgroup 层级不当成死进程"
 expect frozen unknown "无法识别的层级不当成未冻结"
-build; rm "$FIX/cgroup/uid_10330/pid_11/cgroup.freeze"; run_check
+build; rm "$FIX/cgroup/uid_10330/pid_11/cgroup.events"; run_check
 expect alive 1 "冻结状态未知不丢失已确认的存活进程"
-expect frozen unknown "cgroup.freeze 缺失不能报告未冻结"
-build; printf 'bad\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.freeze"; run_check
+expect frozen unknown "cgroup.events 缺失不能报告未冻结"
+build; printf 'populated 1\nfrozen bad\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.events"; run_check
 expect frozen unknown "无效冻结值不能报告未冻结"
 build; rm -rf "$FIX/cgroup/uid_10330"; run_check
 expect alive unknown "无法访问 UID cgroup 时存活数未知"
@@ -303,8 +309,12 @@ expect alive 0 "已死 PID 的 cgroup 残留可确定跳过"
 expect frozen 0 "仅有已死残留时冻结数为零"
 build; printf '0::/uid_90000/pid_11\n' > "$FIX/proc/11/cgroup"; run_check
 expect alive 0 "其他 UID 的沙箱进程不能计入磁贴"
+build; printf 'populated 1\nfrozen 1\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.events"; run_check
+expect frozen 1 "父级冻结时，就算本级请求为 0，仍报告已冻结"
 build; printf '1\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.freeze"; run_check
-expect frozen 1 "确定冻结时正常报告数量"
+expect frozen 0 "本级请求冻结但尚未生效不能报已冻结"
+build; printf 'frozen 1\nfrozen 0\n' > "$FIX/cgroup/uid_10330/pid_11/cgroup.events"; run_check
+expect frozen unknown "重复 frozen 字段不是可靠证据"
 build; mkdir -p "$FIX/cgroup/uid_10330/pid_12" "$FIX/proc/12"; run_check
 expect alive unknown "部分 proc 不可读时不能把可读子集当完整数量"
 expect frozen unknown "部分 proc 不可读时不能推断全部未冻结"

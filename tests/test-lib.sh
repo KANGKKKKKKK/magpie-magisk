@@ -457,7 +457,13 @@ fi
 echo "== 18 桌面图标对账：限定包、User 0 与 disabled 小节"
 _tl="${TEST_BASE:-$_TMPBASE}/magpie-tl-test"
 rm -rf "$_tl"; mkdir -p "$_tl/bin" "$_tl/run"
-cp "$HERE/../scripts/tile-app.sh" "$_tl/"
+sed "s#^TILE_LAUNCHER_DIR=.*#TILE_LAUNCHER_DIR=$_tl#" "$HERE/../scripts/tile-app.sh" > "$_tl/tile-app.sh"
+cat > "$_tl/bin/settings" <<'EOF'
+#!/bin/sh
+[ "$*" = '--user 0 get secure sysui_qs_tiles' ] || exit 2
+printf '%s\n' 'wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt'
+EOF
+chmod 755 "$_tl/bin/settings"
 cat > "$_tl/bin/pm" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$FAKE_CALLS"
@@ -470,7 +476,7 @@ EOF
 chmod 755 "$_tl/bin/pm"
 : > "$_tl/dump"; : > "$_tl/calls"
 _r=$(PATH="$_tl/bin:$PATH" FAKE_DUMP="$_tl/dump" FAKE_CALLS="$_tl/calls" \
-  sh -c ". '$_tl/tile-app.sh'; tile_reconcile_launcher '$_tl/run'" 2>&1)
+  sh -c ". '$HERE/../scripts/lib.sh'; . '$_tl/tile-app.sh'; tile_reconcile_launcher" 2>&1)
 if [ -z "$_r" ] && [ ! -s "$_tl/calls" ]; then ok "没有标记时不调用任何 pm"
 else bad "没有标记却调用 pm：$_r"; fi
 : > "$_tl/run/.tile_launcher_hidden"
@@ -481,7 +487,7 @@ check_tile_case() {
   cat > "$_tl/dump"; : > "$_tl/calls"
   _r=$(PATH="$_tl/bin:$PATH" FAKE_DUMP="$_tl/dump" FAKE_CALLS="$_tl/calls" \
     FAKE_DUMP_RC="$_dump_rc" FAKE_DISABLE_RC="$_disable_rc" \
-    sh -c ". '$_tl/tile-app.sh'; tile_reconcile_launcher '$_tl/run'" 2>&1)
+    sh -c ". '$HERE/../scripts/lib.sh'; . '$_tl/tile-app.sh'; tile_reconcile_launcher" 2>&1)
   _rc=$?
   _want='dump com.ruin.magpie.tile'
   if [ "$_disable" = 1 ]; then
@@ -492,10 +498,8 @@ disable --user 0 com.ruin.magpie.tile/.Launcher"
   _expected_rc=0
   [ "$_disable" != 1 ] || _expected_rc=$_disable_rc
   if [ "$_calls" = "$_want" ] && [ "$_rc" = "$_expected_rc" ]; then
-    if [ "$_disable" = 1 ] && [ "$_disable_rc" = 0 ]; then
-      case "$_r" in *重新隐藏*) ok "$_name" ;; *) bad "$_name 未报告隐藏结果" ;; esac
-    elif [ -z "$_r" ]; then ok "$_name"
-    else bad "$_name 不应报告成功：$_r"; fi
+    if [ -z "$_r" ]; then ok "$_name"
+    else bad "$_name 不应输出误导 App 的文本：$_r"; fi
   else
     bad "$_name（rc=$_rc；calls=$_calls）"
   fi
@@ -642,7 +646,7 @@ proc_call() (
 proc_expect() {
   _pt_want=$1; _pt_label=$2; shift 2
   _pt_out=$(proc_call "$@" 2>/dev/null); _pt_rc=$?
-  if [ "$_pt_rc" = 0 ] && [ "$_pt_out" = "$_pt_want" ]; then ok "$_pt_label"
+  if [ "$_pt_rc" = "${PROC_EXPECT_RC:-0}" ] && [ "$_pt_out" = "$_pt_want" ]; then ok "$_pt_label"
   else bad "$_pt_label（rc=$_pt_rc，结果=[$_pt_out]）"; fi
 }
 proc_reject() {
@@ -665,8 +669,8 @@ rm "$_pt/proc/20/cmdline"
 proc_set 21 "$_pt/owned/bin/magpie" magpie serve
 rm "$_pt/proc/21/exe"
 proc_expect 15 '普通 CLI、伪 serve、其他本体在前仍找到真 serve' custom main
-proc_expect "$(printf '15\n16')" '多个同名 serve 全部保留且不混入 CLI / MCP' custom serves
-proc_expect "$(printf '14\n19')" 'MCP 使用同一精确过滤，不匹配 CLI 参数与外来本体' custom mcps
+PROC_EXPECT_RC=2 proc_expect "$(printf '15\n16')" '全量 serve 返回已确认 PID，但部分候选不可读时状态为 2' custom serves
+PROC_EXPECT_RC=2 proc_expect "$(printf '14\n19')" 'MCP 同样返回已确认 PID，并保留不可核验状态' custom mcps
 [ ! -e "$_pt/forbidden-all" ] && ok '进程清理候选不依赖 all_pids' || bad '使用了未经筛选的 all_pids'
 proc_expect 15 'BIN 未定义时按后读取的自定义 magpie_path 识别' custom main
 proc_expect 15 'BIN 为空时同样兼容只读调用者' emptybin main

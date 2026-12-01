@@ -696,10 +696,12 @@ echo "== 23 toggle 取消 / 启动失败 / 后置退出不能伪报 running"
 build
 {
   extract_service running
+  extract_service probe_service_state
   extract_service start_allowed
   extract_service start
   # 直接抽生产 dispatch 中 toggle 分支，不复制判定算法。
-  sed -n '/^  toggle|toggle-if)/,/^    ;;/p' "$SRCDIR/scripts/magpie.service" | sed '1s/  toggle|toggle-if)/toggle_dispatch() {/' | sed '$s/    ;;/}/'
+  sed -n '/^  toggle|toggle-if|toggle-if-verified)/,/^    ;;/p' "$SRCDIR/scripts/magpie.service" |
+    sed '1s/.*/toggle_dispatch() {/; $s/    ;;/}/'
   cat <<'MOCK'
 RUN=$1; MODDIR=${RUN%/*}; USER_STOPPED="$RUN/.user_stopped"; PIDFILE="$RUN/magpie.pid"
 ADDR_ERROR=""; CONF=unused; BIN="$RUN/no-binary"
@@ -770,7 +772,18 @@ build_proc_controller() {
   mkdir -p "$B/run" "$B/proc"
   sed "s#/proc/#$B/proc/#g" "$SRCDIR/scripts/lib.sh" > "$B/scripts/lib.sh"
   cat >> "$B/scripts/lib.sh" <<'MOCK'
-pidof() { [ "$1" = magpie ] && cat "$magpie_path/candidates"; }
+pidof() {
+  [ "$1" = magpie ] || return 1
+  [ "${MOCK_PIDOF_RC:-0}" = 0 ] || return "$MOCK_PIDOF_RC"
+  if [ "${MOCK_PIDOF_REPLY+x}" ]; then printf '%s\n' "$MOCK_PIDOF_REPLY"; return 0; fi
+  _mock_found=1
+  for _mock_id in $(cat "$magpie_path/candidates"); do
+    [ -d "$magpie_path/proc/$_mock_id" ] || continue
+    printf '%s\n' "$_mock_id"
+    _mock_found=0
+  done
+  return "$_mock_found"
+}
 magpie_all_pids() { : > "$RUN/forbidden-all"; echo 90 101 102 201; }
 MOCK
   printf '99 90 91 92 101 102 201\n' > "$B/candidates"
@@ -979,6 +992,34 @@ _out=$(sh "$B/scripts/magpie.service" toggle-if running 2>&1); _rc=$?
 _prev=$(cat "$B/run/.user_stopped")
 _out=$(sh "$B/scripts/magpie.service" toggle-if running 2>&1); _rc=$?
 [ "$_rc:$_out" = '3:stale stopped' ] && [ ! -e "$B/run/start-sentinel" ] && [ "$(cat "$B/run/.user_stopped")" = "$_prev" ] && ok "磁贴以为运行时不重新拉起已停止实例" || bad "错误反转 stopped：$_rc $_out"
+
+echo "== 30b 候选进程不可读 / 枚举失败不等于已停止，且不允许切换"
+build_proc_controller
+# 假 /proc 和 kill：仅留下读取失败的 serve 候选，别让另一个已核验实例掩盖未知。
+rm "$B/proc/101/exe"
+rm -rf "$B/proc/102"
+_out=$(sh "$B/scripts/magpie.service" tile-status 2>&1); _rc=$?
+[ "$_rc:$_out" = '4:unknown' ] && ok "候选 exe 无法核验时 tile-status 返回未知" || bad "exe 不可读被误报：$_rc $_out"
+_out=$(sh "$B/scripts/magpie.service" status 2>&1); _rc=$?
+[ "$_rc:$_out" = '4:unknown' ] && ok "旧 status 接口也区分未知和已停止" || bad "status 未知被折叠：$_rc $_out"
+for _expected in stopped running; do
+  _out=$(sh "$B/scripts/magpie.service" toggle-if-verified "$_expected" 2>&1); _rc=$?
+  [ "$_rc:$_out" = '4:unknown' ] && [ ! -s "$B/run/signals" ] && [ ! -e "$B/run/start-sentinel" ] &&
+    [ ! -e "$B/run/.user_stopped" ] && [ "$(cat "$B/run/magpie.pid")" = 101 ] &&
+    ok "核验失败时拒绝按 $_expected 切换，不更改进程和停止意图" || bad "未知状态仍执行切换：$_rc $_out"
+done
+for _reply in 'garbled' '   ' ''; do
+  _out=$(MOCK_PIDOF_REPLY="$_reply" sh "$B/scripts/magpie.service" tile-status 2>&1); _rc=$?
+  [ "$_rc:$_out" = '4:unknown' ] && ok "pidof 伪成功的无效输出保留未知 [$_reply]" || bad "伪成功被采信：$_rc $_out"
+done
+_out=$(MOCK_PIDOF_RC=127 sh "$B/scripts/magpie.service" tile-status 2>&1); _rc=$?
+[ "$_rc:$_out" = '4:unknown' ] && ok "pidof 无法执行不是已停止" || bad "命令失败被当作已停止：$_rc $_out"
+rm -rf "$B/proc/101"
+_out=$(sh "$B/scripts/magpie.service" tile-status 2>&1); _rc=$?
+[ "$_rc:$_out" = '0:stopped' ] && ok "再次枚举确认只剩已识别的非目标候选才报告已停止" || bad "确认停止时返回错误：$_rc $_out"
+: > "$B/candidates"
+_out=$(sh "$B/scripts/magpie.service" tile-status 2>&1); _rc=$?
+[ "$_rc:$_out" = '0:stopped' ] && ok "pidof 确认无同名进程时报告已停止" || bad "无进程时误报异常：$_rc $_out"
 
 echo "== 31 配置语法错误：不被 source，控制器按默认值运行并点名原因"
 build

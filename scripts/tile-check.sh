@@ -114,6 +114,9 @@ _painted=$(
         if (size > 1024) continue
         value = substr(tile, start, size)
         if (value ~ /[[:cntrl:]]/) continue
+        # UI gives a second-tap hint, but the diagnostic compares the service state.
+        sub(/ · 请再点一次$/, "", value)
+        if (value ~ /^正在核对/) value = "处理中"
         label = value
         found = 1
         break
@@ -155,7 +158,11 @@ if [ -r /proc ] && [ -x /proc ] && [ -d "$_cgdir" ] &&
       *) continue ;;
     esac
     _alive=$((_alive + 1))
-    if _freeze=$(cat "$_cgpid/cgroup.freeze" 2>/dev/null); then
+    # cgroup.freeze 是本级请求值，不是实际状态。父组冻结、或冻结尚未完成时，
+    # 只有 cgroup.events 的 frozen 项能回答进程此刻是否已被冻结。
+    if _freeze=$(awk '$1 == "frozen" { n++; if (NF == 2 && $2 ~ /^[01]$/) v = $2 }
+                      END { if (n != 1 || v == "") exit 1; print v }' \
+                      "$_cgpid/cgroup.events" 2>/dev/null); then
       case "$_freeze" in
         1) _frozen=$((_frozen + 1)) ;;
         0) : ;;

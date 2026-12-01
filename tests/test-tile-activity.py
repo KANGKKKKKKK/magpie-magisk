@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""Host behavior tests for the production MainActivity (Python 3 + JDK only).
+
+Compile MainActivity, its real status classifier, and SelfCheck from source.
+Android APIs and Shell are memory-only stubs; the unrelated LauncherIcon is
+also stubbed out. Tests drive lifecycle callbacks and actual button listeners,
+then complete fake requests in a chosen order on the same thread. No device,
+su, service commands, Android SDK, or network is needed.
+
+Run: python3 tests/test-tile-activity.py
+"""
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "com.ruin.magpie.tile"
+PACKAGE_PATH = PACKAGE.replace(".", "/")
+SOURCE = ROOT / "tile-app/src" / PACKAGE_PATH
+
+# Keep only the stub behavior that the tests observe: the content view tree,
+# text/visibility/enabled state, clicks, and deferred Shell callbacks.
+STUBS = {
+    "android/content/Context.java": '''
+package android.content;
+import android.content.res.Resources;
+import com.ruin.magpie.tile.R;
+public class Context {
+    public Resources getResources() { return new Resources(); }
+    public Context getApplicationContext() { return this; }
+    public String getString(int id) { return R.text(id); }
+    public String getString(int id, Object... args) { return String.format(getString(id), args); }
+}
+''',
+    "android/content/res/Resources.java": '''
+package android.content.res;
+import android.util.DisplayMetrics;
+public class Resources {
+    public DisplayMetrics getDisplayMetrics() { return new DisplayMetrics(); }
+}
+''',
+    "android/util/DisplayMetrics.java": '''
+package android.util;
+public class DisplayMetrics { public float density = 1f; }
+''',
+    "android/app/Activity.java": '''
+package android.app;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.View;
+public class Activity extends Context {
+    public View contentView;
+    protected void onCreate(Bundle state) {}
+    protected void onResume() {}
+    public void setContentView(View view) { contentView = view; }
+    public boolean isFinishing() { return false; }
+    public boolean isDestroyed() { return false; }
+    public boolean hasWindowFocus() { return true; }
+    public void startActivity(Intent intent) { throw new AssertionError("unexpected intent"); }
+}
+''',
+    "android/content/Intent.java": '''
+package android.content;
+import android.net.Uri;
+public class Intent {
+    public static final String ACTION_VIEW = "view", CATEGORY_BROWSABLE = "browsable";
+    public Intent(String action, Uri uri) {}
+    public Intent addCategory(String category) { return this; }
+}
+''',
+    "android/content/ActivityNotFoundException.java": '''
+package android.content;
+public class ActivityNotFoundException extends RuntimeException {}
+''',
+    "android/net/Uri.java": '''
+package android.net;
+public class Uri { public static Uri parse(String uri) { return new Uri(); } }
+''',
+    "android/os/Bundle.java": "package android.os; public class Bundle {}\n",
+    "android/os/Build.java": '''
+package android.os;
+public class Build {
+    public static class VERSION { public static final int SDK_INT = 35; }
+    public static class VERSION_CODES { public static final int Q = 29, R = 30; }
+}
+''',
+    "android/os/Looper.java": '''
+package android.os;
+public class Looper { public static Looper getMainLooper() { return new Looper(); } }
+''',
+    "android/os/Handler.java": '''
+package android.os;
+public class Handler {
+    public Handler(Looper looper) {}
+    public boolean postDelayed(Runnable action, long delay) {
+        throw new AssertionError("unexpected tile retry");
+    }
+}
+''',
+    "android/os/SystemClock.java": '''
+package android.os;
+public class SystemClock { public static long elapsedRealtime() { return 0L; } }
+''',
+    "android/graphics/Insets.java": '''
+package android.graphics;
+public class Insets { public int left, top, right, bottom; }
+''',
+    "android/graphics/drawable/Icon.java": '''
+package android.graphics.drawable;
+import android.content.Context;
+public class Icon {
+    public static Icon createWithResource(Context context, int resource) { return new Icon(); }
+}
+''',
+    "android/view/DisplayCutout.java": '''
+package android.view;
+public class DisplayCutout {
+    public int getSafeInsetLeft() { return 0; }
+    public int getSafeInsetTop() { return 0; }
+    public int getSafeInsetRight() { return 0; }
+    public int getSafeInsetBottom() { return 0; }
+}
+''',
+    "android/view/WindowInsets.java": '''
+package android.view;
+import android.graphics.Insets;
+public class WindowInsets {
+    public static class Type {
+        public static int systemBars() { return 1; }
+        public static int displayCutout() { return 2; }
+    }
+    public Insets getInsets(int mask) { return new Insets(); }
+    public int getSystemWindowInsetLeft() { return 0; }
+    public int getSystemWindowInsetTop() { return 0; }
+    public int getSystemWindowInsetRight() { return 0; }
+    public int getSystemWindowInsetBottom() { return 0; }
+    public DisplayCutout getDisplayCutout() { return null; }
+}
+''',
+    "android/view/View.java": '''
+package android.view;
+import android.content.Context;
+public class View {
+    public static final int VISIBLE = 0, GONE = 8;
+    public interface OnClickListener { void onClick(View view); }
+    public interface OnApplyWindowInsetsListener {
+        WindowInsets onApplyWindowInsets(View view, WindowInsets insets);
+    }
+    private boolean enabled = true;
+    private int visibility = VISIBLE;
+    private OnClickListener click;
+    public View(Context context) {}
+    public void setPadding(int l, int t, int r, int b) {}
+    public void setAlpha(float value) {}
+    public void setOnApplyWindowInsetsListener(OnApplyWindowInsetsListener listener) {}
+    public void setOnClickListener(OnClickListener listener) { click = listener; }
+    public void setEnabled(boolean value) { enabled = value; }
+    public boolean isEnabled() { return enabled; }
+    public void setVisibility(int value) { visibility = value; }
+    public int getVisibility() { return visibility; }
+    public boolean userClick() {
+        if (!enabled || visibility != VISIBLE || click == null) return false;
+        click.onClick(this);
+        return true;
+    }
+}
+''',
+    "android/view/ViewGroup.java": '''
+package android.view;
+import android.content.Context;
+import java.util.ArrayList;
+import java.util.List;
+public class ViewGroup extends View {
+    public static class LayoutParams {
+        public static final int MATCH_PARENT = -1, WRAP_CONTENT = -2;
+        public LayoutParams(int width, int height) {}
+    }
+    private final List<View> children = new ArrayList<>();
+    public ViewGroup(Context context) { super(context); }
+    public void addView(View child) { children.add(child); }
+    public void addView(View child, LayoutParams params) { addView(child); }
+    public int getChildCount() { return children.size(); }
+    public View getChildAt(int index) { return children.get(index); }
+}
+''',
+    "android/widget/TextView.java": '''
+package android.widget;
+import android.content.Context;
+import android.view.View;
+public class TextView extends View {
+    private final Context context;
+    private CharSequence text = "";
+    public TextView(Context context) { super(context); this.context = context; }
+    public void setText(int id) { setText(context.getString(id)); }
+    public void setText(CharSequence value) { text = value; }
+    public CharSequence getText() { return text; }
+    public void setTextSize(float size) {}
+}
+''',
+    "android/widget/Button.java": '''
+package android.widget;
+import android.content.Context;
+public class Button extends TextView { public Button(Context context) { super(context); } }
+''',
+    "android/widget/LinearLayout.java": '''
+package android.widget;
+import android.content.Context;
+import android.view.ViewGroup;
+public class LinearLayout extends ViewGroup {
+    public static final int VERTICAL = 1;
+    public static class LayoutParams extends ViewGroup.LayoutParams {
+        public int topMargin;
+        public LayoutParams(int width, int height) { super(width, height); }
+    }
+    public LinearLayout(Context context) { super(context); }
+    public void setOrientation(int orientation) {}
+}
+''',
+    "android/widget/ScrollView.java": '''
+package android.widget;
+import android.content.Context;
+import android.view.ViewGroup;
+public class ScrollView extends ViewGroup { public ScrollView(Context context) { super(context); } }
+''',
+    "android/service/quicksettings/Tile.java": '''
+package android.service.quicksettings;
+import android.graphics.drawable.Icon;
+public class Tile {
+    public static final int STATE_UNAVAILABLE = 0, STATE_INACTIVE = 1, STATE_ACTIVE = 2;
+    public void setLabel(CharSequence text) {}
+    public void setSubtitle(CharSequence text) {}
+    public void setStateDescription(CharSequence text) {}
+    public void setIcon(Icon icon) {}
+    public void setState(int state) {}
+    public void updateTile() {}
+}
+''',
+    "android/service/quicksettings/TileService.java": '''
+package android.service.quicksettings;
+import android.content.Context;
+public class TileService extends Context {
+    public void onStartListening() {}
+    public void onStopListening() {}
+    public void onDestroy() {}
+    public void onTileRemoved() {}
+    public void onClick() {}
+    public Tile getQsTile() { throw new AssertionError("unexpected tile access"); }
+    public boolean isLocked() { throw new AssertionError("unexpected lock query"); }
+    public void unlockAndRun(Runnable action) { throw new AssertionError("unexpected unlock"); }
+    public void stopSelf() {}
+}
+''',
+    f"{PACKAGE_PATH}/LauncherIcon.java": '''
+package com.ruin.magpie.tile;
+import android.content.Context;
+final class LauncherIcon {
+    enum Outcome { APPLIED, ADD_TILE_FIRST, SAVED_NOT_APPLIED, UNCONFIRMED }
+    static boolean isSupported(Context context) { return false; }
+    static Boolean isHidden(Context context) { throw new AssertionError("unexpected launcher read"); }
+    static void setHidden(Context context, boolean hidden, Shell.Callback<Outcome> callback) {
+        throw new AssertionError("unexpected launcher change");
+    }
+}
+''',
+    f"{PACKAGE_PATH}/Shell.java": '''
+package com.ruin.magpie.tile;
+import java.util.ArrayList;
+import java.util.List;
+final class Shell {
+    interface Callback<T> { void onResult(T result); }
+    static final class Result {
+        final boolean ok;
+        final String out, err;
+        Result(boolean success, String stdout, String stderr) {
+            ok = success;
+            out = stdout;
+            err = stderr;
+        }
+        String trimmed() { return out == null ? "" : out.trim(); }
+    }
+    private static final List<Callback<Result>> reads = new ArrayList<>();
+    private static final List<Callback<Result>> grants = new ArrayList<>();
+    static String statusCommand() { return "fake-status"; }
+    static String toggleIfCommand(String state) { return "fake-toggle:" + state; }
+    static String panelUrlCommand() { return "fake-panel-url"; }
+    static String verifiedPanelUrl(Result result) { throw new AssertionError("unexpected panel query"); }
+    static void run(String command, Callback<Result> callback) {
+        if (!statusCommand().equals(command)) throw new AssertionError("unexpected shell request: " + command);
+        reads.add(callback);
+    }
+    static void grant(Callback<Result> callback) { grants.add(callback); }
+    static int readCount() { return reads.size(); }
+    static int grantCount() { return grants.size(); }
+    static void finishRead(int index, Result result) { finish(reads, index, result); }
+    static void finishGrant(Result result) { finish(grants, 0, result); }
+    private static void finish(List<Callback<Result>> requests, int index, Result result) {
+        Callback<Result> callback = requests.set(index, null);
+        if (callback == null) throw new AssertionError("request " + index + " already completed");
+        callback.onResult(result);
+    }
+}
+''',
+}
+
+HARNESS = '''
+package com.ruin.magpie.tile;
+
+import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class TileActivityHarness {
+    private static final Shell.Result RUNNING = new Shell.Result(true, "running", "");
+    private static final Shell.Result STOPPED = new Shell.Result(true, "stopped", "");
+    private static final Shell.Result NO_ROOT = new Shell.Result(false, "", "no su");
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static void expectRequests(int reads, int grants) {
+        check(Shell.readCount() == reads, "expected " + reads + " reads, got " + Shell.readCount());
+        check(Shell.grantCount() == grants, "expected " + grants + " grants, got " + Shell.grantCount());
+    }
+
+    private static final class Screen {
+        final MainActivity activity = new MainActivity();
+        final List<TextView> labels = new ArrayList<>();
+        final List<Button> buttons = new ArrayList<>();
+        final Button refresh, grant;
+
+        Screen() {
+            activity.onCreate(new Bundle());
+            collect(activity.contentView);
+            refresh = button(R.string.btn_refresh_status);
+            grant = button(R.string.btn_grant);
+        }
+
+        private void collect(View view) {
+            if (view instanceof Button) buttons.add((Button) view);
+            else if (view instanceof TextView) labels.add((TextView) view);
+            if (view instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) collect(group.getChildAt(i));
+            }
+        }
+
+        private Button button(int label) {
+            String text = activity.getString(label);
+            for (Button button : buttons) if (text.contentEquals(button.getText())) return button;
+            throw new AssertionError("missing button: " + text);
+        }
+
+        void resume() { activity.onResume(); }
+        void expectState(int status, int hint) { expectState(activity.getString(status), hint); }
+        List<String> visibleLabels() {
+            List<String> visible = new ArrayList<>();
+            for (TextView label : labels) {
+                if (label.getVisibility() == View.VISIBLE) visible.add(label.getText().toString());
+            }
+            return visible;
+        }
+
+        void expectState(String status, int hint) {
+            List<String> visible = visibleLabels();
+            String hintText = activity.getString(hint);
+            check(visible.contains(status), "expected visible status '" + status + "', got " + visible);
+            check(visible.contains(hintText), "expected visible hint '" + hintText + "', got " + visible);
+        }
+
+        void expectRefresh(boolean enabled) {
+            check(refresh.getVisibility() == View.VISIBLE, "refresh button is not visible");
+            check(refresh.isEnabled() == enabled, "refresh button should be enabled=" + enabled);
+        }
+
+        void expectGrant(boolean enabled, int label) {
+            check(grant.getVisibility() == View.VISIBLE, "grant button is not visible");
+            check(grant.isEnabled() == enabled, "grant button should be enabled=" + enabled);
+            check(activity.getString(label).contentEquals(grant.getText()), "wrong grant label: " + grant.getText());
+        }
+
+        void expectGrantHidden() {
+            check(grant.getVisibility() != View.VISIBLE, "grant button should be hidden");
+        }
+
+        void expectLoading() {
+            expectState(R.string.state_loading, R.string.tile_hint);
+            expectRefresh(false);
+        }
+
+        void expectRunning() {
+            expectState(R.string.state_running, R.string.tile_hint);
+            expectRefresh(true);
+            expectGrantHidden();
+        }
+
+        void expectGrantPending() {
+            expectRefresh(false);
+            expectGrant(false, R.string.state_working);
+        }
+
+        void expectGrantDenied() {
+            expectState(R.string.root_failed, R.string.tile_hint);
+            expectRefresh(true);
+            expectGrant(true, R.string.btn_grant);
+        }
+    }
+
+    private static void reverseStatusCallbacks() {
+        Screen ui = new Screen();
+        ui.resume();
+        ui.resume(); // A later foreground resume can overlap a pending query.
+        expectRequests(2, 0);
+        ui.expectLoading();
+        Shell.finishRead(1, RUNNING);
+        ui.expectRunning();
+        Shell.finishRead(0, NO_ROOT); // Would change the status, hint, and grant visibility.
+        ui.expectRunning();
+        expectRequests(2, 0);
+    }
+
+    private static void latestFailureCanRetry() {
+        Screen ui = new Screen();
+        ui.resume();
+        ui.resume();
+        expectRequests(2, 0);
+        // A recognizable word in a failed status command is not a verified result.
+        Shell.finishRead(1, new Shell.Result(false, "stopped", "command failed"));
+        ui.expectState("状态未知", R.string.status_retry_hint);
+        ui.expectRefresh(true);
+        ui.expectGrant(true, R.string.btn_grant);
+
+        check(ui.refresh.userClick(), "refresh did not dispatch a click after failure");
+        expectRequests(3, 0);
+        ui.expectLoading();
+        Shell.finishRead(0, RUNNING); // Still cannot repaint or enable refresh during the retry.
+        ui.expectLoading();
+        Shell.finishRead(2, STOPPED);
+        ui.expectState(R.string.state_stopped, R.string.tile_hint);
+        ui.expectRefresh(true);
+        ui.expectGrantHidden();
+        expectRequests(3, 0);
+    }
+
+    private static Screen beginGrantWithPendingRead() {
+        Screen ui = new Screen();
+        ui.resume();
+        expectRequests(1, 0);
+        Shell.finishRead(0, NO_ROOT);
+        ui.expectState(R.string.state_no_root, R.string.root_needed);
+        ui.expectGrant(true, R.string.btn_grant);
+        ui.resume(); // Leave the latest pre-grant read in flight.
+        expectRequests(2, 0);
+        ui.expectLoading();
+        check(ui.grant.userClick(), "grant did not dispatch a click");
+        expectRequests(2, 1);
+        ui.expectGrantPending();
+        return ui;
+    }
+
+    private static void oldReadWhileGrantPending() {
+        Screen ui = beginGrantWithPendingRead();
+        List<String> before = ui.visibleLabels();
+        ui.resume(); // Returning to the Activity during a grant must not issue another read.
+        expectRequests(2, 1);
+        Shell.finishRead(1, RUNNING);
+        ui.expectGrantPending();
+        check(before.equals(ui.visibleLabels()), "stale read repainted the Activity during authorization");
+        Shell.finishGrant(new Shell.Result(true, "0", ""));
+        expectRequests(3, 1);
+        ui.expectLoading();
+        Shell.finishRead(2, RUNNING);
+        ui.expectRunning();
+        expectRequests(3, 1);
+    }
+
+    private static void oldReadAfterGrantDenied() {
+        Screen ui = beginGrantWithPendingRead();
+        Shell.finishGrant(NO_ROOT);
+        ui.expectGrantDenied();
+        Shell.finishRead(1, RUNNING); // No newer status query has run after denial.
+        ui.expectGrantDenied();
+        expectRequests(2, 1);
+    }
+
+    public static void main(String[] args) {
+        switch (args[0]) {
+            case "reverse_status_callbacks": reverseStatusCallbacks(); break;
+            case "latest_failure_can_retry": latestFailureCanRetry(); break;
+            case "old_read_while_grant_pending": oldReadWhileGrantPending(); break;
+            case "old_read_after_grant_denied": oldReadAfterGrantDenied(); break;
+            default: throw new AssertionError("unknown scenario: " + args[0]);
+        }
+        System.out.println("PASS " + args[0]);
+    }
+}
+'''
+
+
+def resource_stub():
+    # Resolve the same strings as the app, without building an APK or inventing
+    # placeholder text that could hide a user-visible wording regression.
+    resources = ET.parse(ROOT / "tile-app/res/values/strings.xml")
+    fields, texts = [], []
+    for index, node in enumerate(resources.findall("string"), start=1):
+        fields.append(f"        public static final int {node.attrib['name']} = {index};")
+        texts.append(json.dumps(node.text or "", ensure_ascii=False))
+    definitions = "\n".join(fields)
+    values = ",\n        ".join(texts)
+    return f'''package {PACKAGE};
+public final class R {{
+    public static final class string {{
+{definitions}
+    }}
+    public static final class drawable {{ public static final int ic_tile = 1; }}
+    private static final String[] TEXT = {{
+        {values}
+    }};
+    public static String text(int id) {{ return TEXT[id - 1]; }}
+}}
+'''
+
+
+class TileActivityRegression(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        for tool in ("javac", "java"):
+            if shutil.which(tool) is None:
+                raise RuntimeError(f"missing required tool: {tool}")
+        tmp = tempfile.TemporaryDirectory(prefix="magpie-tile-activity-")
+        cls.addClassCleanup(tmp.cleanup)
+        work = Path(tmp.name)
+        cls.classes = work / "classes"
+        cls.classes.mkdir()
+        production = ("MainActivity", "MagpieTileService", "TileState", "SelfCheck")
+        sources = [SOURCE / f"{name}.java" for name in production]
+        files = {
+            **STUBS,
+            f"{PACKAGE_PATH}/R.java": resource_stub(),
+            f"{PACKAGE_PATH}/TileActivityHarness.java": HARNESS,
+        }
+        for relative, content in files.items():
+            path = work / "src" / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+            sources.append(path)
+        result = subprocess.run(
+            ["javac", "-encoding", "UTF-8", "-classpath", str(cls.classes),
+             "-sourcepath", str(work / "src"), "-d", str(cls.classes), *map(str, sources)],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=90,
+        )
+        if result.returncode:
+            raise RuntimeError("Production activity compilation failed:\n" + result.stdout + result.stderr)
+
+    def run_scenario(self, name):
+        # Each scenario starts with a clean JVM and stub command history.
+        result = subprocess.run(
+            ["java", "-cp", str(self.classes), f"{PACKAGE}.TileActivityHarness", name],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"PASS {name}", result.stdout.splitlines())
+
+    def test_reverse_status_callbacks(self):
+        self.run_scenario("reverse_status_callbacks")
+
+    def test_latest_failure_shows_unknown_and_manual_refresh_recovers(self):
+        self.run_scenario("latest_failure_can_retry")
+
+    def test_old_read_cannot_override_pending_root_grant(self):
+        self.run_scenario("old_read_while_grant_pending")
+
+    def test_old_read_cannot_override_denied_root_grant(self):
+        self.run_scenario("old_read_after_grant_denied")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
