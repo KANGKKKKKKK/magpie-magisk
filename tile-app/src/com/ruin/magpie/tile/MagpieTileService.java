@@ -115,8 +115,8 @@ public class MagpieTileService extends TileService {
     /**
      * 磁贴被移除 / 替换时，让服务自己结束。
      *
-     * <p>注释里写过「收起控制中心就该被销毁」，但实际上系统只在磁贴被移除时
-     * 解绑，单纯收起面板不会 —— 进程会留一阵。这里显式 stopSelf 收干净。
+     * <p>收起面板只表示可能结束本轮监听；解绑、销毁或重建的时机由系统决定。
+     * 不能靠实例是否还活着判断面板是否打开。
      */
     @Override
     public void onTileRemoved() {
@@ -133,7 +133,14 @@ public class MagpieTileService extends TileService {
         final String expected = paintedState;
         final long epoch = listenEpoch;
         final long paint = renderSeq;
-        // 锁屏点按可能延迟到下一次展开。保留点击时实际绘制的状态，而非解锁后的新画面。
+        // 已解锁时不走 SystemUI 的解锁流程：某些系统会因此收起控制中心，
+        // 导致启停回调回来时磁贴已经离开监听期。
+        if (!isLocked()) {
+            applyClick(expected, epoch, paint);
+            return;
+        }
+        // 锁屏点按可能延迟到下一次展开。只使用点击时提交给系统的状态，
+        // 解锁后仍校验监听代次、提交序号和缓存，不能拿新状态反转旧点按。
         unlockAndRun(new Runnable() {
             @Override
             public void run() {

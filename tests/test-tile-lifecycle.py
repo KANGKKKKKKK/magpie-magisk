@@ -106,7 +106,9 @@ import java.util.ArrayDeque;
 public class TileService extends Context {
     public final Tile tile = new Tile();
     public boolean tileAvailable = true;
-    public boolean deferUnlock;
+    // Track calls to the keyguard path independently of whether the system closes the panel.
+    public boolean locked;
+    public int unlockRequests;
     public boolean stoppedSelf;
     private final ArrayDeque<Runnable> unlocks = new ArrayDeque<>();
     public void onStartListening() {}
@@ -115,10 +117,13 @@ public class TileService extends Context {
     public void onTileRemoved() {}
     public void onClick() {}
     public Tile getQsTile() { return tileAvailable ? tile : null; }
+    public boolean isLocked() { return locked; }
     public void unlockAndRun(Runnable task) {
-        if (deferUnlock) unlocks.add(task); else task.run();
+        ++unlockRequests;
+        if (locked) unlocks.add(task); else task.run();
     }
     public void finishUnlocks() {
+        locked = false;
         while (!unlocks.isEmpty()) unlocks.remove().run();
     }
     public void stopSelf() { stoppedSelf = true; }
@@ -337,6 +342,42 @@ public final class TileLifecycleHarness {
                 expect(service, "running");
                 break;
             }
+            case "toggle_expires_while_closed": {
+                MagpieTileService service = running();
+                service.onClick();
+                expect(service, "working");
+                // Some ROMs keep the Tile object alive while the panel is closed.
+                service.onStopListening();
+                int updates = service.tile.updates;
+                finishToggle("stopped");
+                check(service.tile.updates == updates, "closed listener updated Tile outside the listening interval");
+                SystemClock.now += 5001L;
+                service.onStartListening();
+                counts(2, 1);
+                service.onClick(); // Visible cache is old; keep the already pending read, not an old toggle.
+                expect(service, "checking");
+                counts(2, 1);
+                finishRead("running"); // External start while the panel was closed.
+                expect(service, "running", true);
+                counts(2, 1);
+                break;
+            }
+            case "uncertain_toggle_while_closed_rechecks_on_reopen": {
+                MagpieTileService service = running();
+                service.onClick();
+                service.onStopListening();
+                int updates = service.tile.updates;
+                Shell.complete("toggle", new Shell.Result(false, "stopped", "command timed out"));
+                check(service.tile.updates == updates, "closed listener rendered an ambiguous result");
+                counts(1, 1);
+                service.onStartListening();
+                expect(service, "working");
+                counts(2, 1);
+                finishRead("stopped");
+                expect(service, "stopped");
+                counts(2, 1);
+                break;
+            }
             case "read_finishes_without_instance": {
                 MagpieTileService old = listening();
                 old.onDestroy();
@@ -418,7 +459,7 @@ public final class TileLifecycleHarness {
             }
             case "stale_unlock_after_destroy": {
                 MagpieTileService old = listening();
-                old.deferUnlock = true;
+                old.locked = true;
                 old.onClick();
                 old.onDestroy();
                 MagpieTileService current = listening();
@@ -430,7 +471,7 @@ public final class TileLifecycleHarness {
             }
             case "stale_unlock_after_rebind": {
                 MagpieTileService old = listening();
-                old.deferUnlock = true;
+                old.locked = true;
                 old.onClick();
                 MagpieTileService current = listening();
                 old.finishUnlocks();
@@ -508,9 +549,34 @@ public final class TileLifecycleHarness {
                 counts(2, 1);
                 break;
             }
+            case "unlocked_click_does_not_request_panel_dismissal": {
+                MagpieTileService service = running();
+                service.onClick();
+                check(service.unlockRequests == 0, "unlocked tap unnecessarily entered keyguard flow");
+                expect(service, "working");
+                counts(1, 1);
+                finishToggle("stopped");
+                expect(service, "stopped");
+                counts(1, 1);
+                break;
+            }
+            case "locked_click_waits_for_unlock_before_toggling": {
+                MagpieTileService service = running();
+                service.locked = true;
+                service.onClick();
+                check(service.unlockRequests == 1, "locked tap bypassed keyguard flow");
+                expect(service, "running");
+                counts(1, 0);
+                service.finishUnlocks();
+                expect(service, "working");
+                counts(1, 1);
+                finishToggle("stopped");
+                expect(service, "stopped");
+                break;
+            }
             case "old_unlock_same_instance": {
                 MagpieTileService service = running();
-                service.deferUnlock = true;
+                service.locked = true;
                 service.onClick();
                 service.onStopListening();
                 service.onStartListening();
@@ -581,6 +647,12 @@ class TileLifecycleTest(unittest.TestCase):
     def test_toggle_while_closed_releases_busy_without_render(self):
         self.run_scenario("toggle_closed")
 
+    def test_expired_result_while_closed_is_read_only_on_reopen(self):
+        self.run_scenario("toggle_expires_while_closed")
+
+    def test_uncertain_result_while_closed_is_rechecked_without_replay(self):
+        self.run_scenario("uncertain_toggle_while_closed_rechecks_on_reopen")
+
     def test_read_finishes_between_instances(self):
         self.run_scenario("read_finishes_without_instance")
 
@@ -616,6 +688,12 @@ class TileLifecycleTest(unittest.TestCase):
 
     def test_ambiguous_timeout_never_replays(self):
         self.run_scenario("timed_out_action_never_replays")
+
+    def test_unlocked_click_does_not_request_panel_dismissal(self):
+        self.run_scenario("unlocked_click_does_not_request_panel_dismissal")
+
+    def test_locked_click_waits_for_unlock_before_toggling(self):
+        self.run_scenario("locked_click_waits_for_unlock_before_toggling")
 
     def test_deferred_unlock_from_previous_epoch_is_ignored(self):
         self.run_scenario("old_unlock_same_instance")

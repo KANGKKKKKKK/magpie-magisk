@@ -250,6 +250,7 @@ public class TileService extends Context {
     public void onTileRemoved() {}
     public void onClick() {}
     public Tile getQsTile() { throw new AssertionError("unexpected tile access"); }
+    public boolean isLocked() { throw new AssertionError("unexpected lock query"); }
     public void unlockAndRun(Runnable action) { throw new AssertionError("unexpected unlock"); }
     public void stopSelf() {}
 }

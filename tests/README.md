@@ -16,7 +16,7 @@
 | `test-lib.sh` | 313 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置生成 |
 | `test-tile-check.sh` | 130 | 自查完成标记、命令失败、安装/服务/绘制/进程/cgroup 未知值与只读取数 |
 
-公共入口另跑 168 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 9、TileService 生命周期 19、设置页回调 4、桌面图标 6、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 3、开机策略 23、磁贴选装 19、运行边界 7。另外用 `node --test tests/test-webui.js` 跑 13 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
+公共入口另跑 172 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 9、TileService 生命周期 23、设置页回调 4、桌面图标 6、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 3、开机策略 23、磁贴选装 19、运行边界 7。另外用 `node --test tests/test-webui.js` 跑 13 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
 
 公共入口使用 Python 绑定随机回环端口后才生成夹具，为各套件单独指定 `TEST_BASE`；按照同一次运行的返回码与 PASS/FAIL/SKIP 输出核对文档，不再为计数重复跑整套。
 
