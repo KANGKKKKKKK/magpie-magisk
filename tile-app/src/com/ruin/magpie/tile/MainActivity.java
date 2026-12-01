@@ -25,6 +25,10 @@ public class MainActivity extends Activity {
 
     private TextView status;
     private TextView hint;
+    private Button refreshBtn;
+    private long statusGeneration;
+    private boolean grantingRoot;
+    private boolean changingLauncher;
     private Button grant;
     private Button launcherBtn;
     private TextView launcherNote;
@@ -34,10 +38,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // 组件启用状态会被系统重置（覆盖安装、清除数据、部分系统更新），
-        // 导致隐藏过的图标自己冒出来。每次打开 App 对一次账。
-        // 放在 setContentView 之前：先把系统状态修正，再按真实状态渲染按钮。
-        LauncherIcon.reconcile(this);
         setContentView(buildUi());
     }
 
@@ -129,6 +129,17 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(8);
         root.addView(hint, lp);
 
+        refreshBtn = new Button(this);
+        refreshBtn.setText(R.string.btn_refresh_status);
+        refreshBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { refreshStatus(); }
+        });
+        lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(16);
+        root.addView(refreshBtn, lp);
+
         grant = new Button(this);
         grant.setText(R.string.btn_grant);
         grant.setOnClickListener(new View.OnClickListener() {
@@ -189,6 +200,10 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);
         root.addView(launcherNote, lp);
+        if (!LauncherIcon.isSupported(this)) {
+            launcherLabel.setVisibility(View.GONE);
+            launcherBtn.setVisibility(View.GONE);
+        }
 
         // ---- 自查 ----
         TextView checkLabel = new TextView(this);
@@ -230,13 +245,17 @@ public class MainActivity extends Activity {
     }
 
     private void refreshStatus() {
-        status.setText("…");
+        if (grantingRoot) return;
+        final long generation = ++statusGeneration;
+        status.setText(R.string.state_loading);
+        refreshBtn.setEnabled(false);
         hint.setText(R.string.tile_hint);
 
         Shell.run(Shell.statusCommand(), new Shell.Callback<Shell.Result>() {
             @Override
             public void onResult(Shell.Result r) {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || generation != statusGeneration) return;
+                refreshBtn.setEnabled(true);
                 // 与磁贴共用同一套判定，避免「磁贴说启动失败、界面说需要 root」
                 String state = MagpieTileService.classifyStatus(r);
                 if ("noroot".equals(state)) {
@@ -254,9 +273,10 @@ public class MainActivity extends Activity {
                     status.setText(R.string.state_unavailable);
                     hint.setText(R.string.module_missing);
                 } else if ("unknown".equals(state)) {
-                    // 有输出但认不出来：不要写成「已停止」，否则和磁贴一样会误导
-                    status.setText("…");
-                    hint.setText(R.string.tile_hint);
+                    status.setText(R.string.state_unknown);
+                    hint.setText(R.string.status_retry_hint);
+                    // 某些 Root 管理器撤销授权时只返回一般执行错误，仍可手动授权。
+                    grant.setVisibility(View.VISIBLE);
                 } else {
                     status.setText(R.string.state_stopped);
                 }
@@ -265,13 +285,19 @@ public class MainActivity extends Activity {
     }
 
     private void requestRoot() {
+        if (grantingRoot) return;
+        grantingRoot = true;
+        ++statusGeneration; // 查询结果不能覆盖用户正进行的授权。
+        refreshBtn.setEnabled(false);
         grant.setEnabled(false);
-        grant.setText("…");
+        grant.setText(R.string.state_working);
         // 只是触发一次授权：真正要的是 su 弹窗。单独的路径给用户足够时间点「允许」。
         Shell.grant(new Shell.Callback<Shell.Result>() {
             @Override
             public void onResult(Shell.Result r) {
                 if (isFinishing() || isDestroyed()) return;
+                grantingRoot = false;
+                refreshBtn.setEnabled(true);
                 grant.setEnabled(true);
                 grant.setText(R.string.btn_grant);
                 if (r != null && r.ok && "0".equals(r.trimmed())) {
@@ -306,20 +332,44 @@ public class MainActivity extends Activity {
 
     /** 按当前状态刷新「隐藏/显示桌面图标」按钮与提示。 */
     private void refreshLauncherToggle() {
-        boolean hidden = LauncherIcon.isHidden(this);
-        launcherBtn.setText(hidden ? R.string.btn_show_icon : R.string.btn_hide_icon);
-        launcherNote.setText(hidden ? getString(R.string.launcher_hidden_note) : "");
-        launcherNote.setVisibility(hidden ? View.VISIBLE : View.GONE);
+        if (!LauncherIcon.isSupported(this) || changingLauncher) return;
+        Boolean hidden = LauncherIcon.isHidden(this);
+        boolean show = Boolean.TRUE.equals(hidden);
+        launcherBtn.setEnabled(true);
+        launcherBtn.setText(show ? R.string.btn_show_icon : R.string.btn_hide_icon);
+        launcherNote.setText(show ? getString(R.string.launcher_hidden_note) : "");
+        launcherNote.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     private void toggleLauncher() {
-        boolean hidden = LauncherIcon.isHidden(this);
-        if (!LauncherIcon.setHidden(this, !hidden)) {
-            launcherNote.setText(R.string.launcher_hide_failed);
-            launcherNote.setVisibility(View.VISIBLE);
+        if (changingLauncher || !LauncherIcon.isSupported(this)) return;
+        Boolean hidden = LauncherIcon.isHidden(this);
+        if (hidden == null) {
+            showLauncherNote(R.string.launcher_change_unsaved);
             return;
         }
-        refreshLauncherToggle();
+        changingLauncher = true;
+        launcherBtn.setEnabled(false);
+        launcherBtn.setText(R.string.state_working);
+        LauncherIcon.setHidden(getApplicationContext(), !hidden, new Shell.Callback<LauncherIcon.Outcome>() {
+            @Override
+            public void onResult(LauncherIcon.Outcome result) {
+                if (isFinishing() || isDestroyed()) return;
+                changingLauncher = false;
+                refreshLauncherToggle();
+                switch (result) {
+                    case ADD_TILE_FIRST: showLauncherNote(R.string.launcher_add_tile_first); break;
+                    case SAVED_NOT_APPLIED: showLauncherNote(R.string.launcher_change_pending); break;
+                    case UNCONFIRMED: showLauncherNote(R.string.launcher_change_unsaved); break;
+                    case APPLIED: break;
+                }
+            }
+        });
+    }
+
+    private void showLauncherNote(int message) {
+        launcherNote.setText(message);
+        launcherNote.setVisibility(View.VISIBLE);
     }
 
     /** 跑一次自查，把结论按行贴到界面上。 */

@@ -63,25 +63,98 @@ tile_uninstall() {
   tile_pm_success uninstall "$TILE_PKG"
 }
 
-# 「桌面图标已隐藏」的意图记在这里，而不是 App 自己的 SharedPreferences。
-#
-# 为什么不用 App 的 prefs：App 数据在 CE 存储（/data/user/0/...），
-# 模块脚本跑在 Magisk 的 mount namespace 里，看不到那条路径 ——
-# 只有 /proc/<app pid>/root 下才能读到，而开机时 App 还没启动。
-# 放模块自己的 run 目录，App 与脚本都能读写。
-TILE_LAUNCHER_FLAG=".tile_launcher_hidden"
+# 桌面图标是 User 0 的偏好，不属于可变的网关运行目录。
+TILE_LAUNCHER_DIR=/data/adb/magpie
+TILE_LAUNCHER_STATE=.tile_launcher_state
+TILE_LAUNCHER_LEGACY=run/.tile_launcher_hidden
 
-# 把「隐藏桌面图标」的意图在系统侧重新落实一次。
-#
-# 组件启用状态是系统侧的，会在覆盖安装、清除数据、部分系统更新、
-# 以及模块更新时被重置回 default —— 隐藏过的图标就自己冒出来了。
-# 用户隐藏图标后不会再打开 App，所以不能只靠 App 启动时对账，
-# 开机（模块服务启动）时也要做一次。
-tile_reconcile_launcher() {
-  _run_dir=${1:-/data/adb/magpie/run}
-  _flag="$_run_dir/$TILE_LAUNCHER_FLAG"
-  [ -f "$_flag" ] || return 0
+# 只接受当前用户设置内完整的自定义磁贴名。查询不可用与确认未添加分开。
+tile_launcher_added() {
+  _tile_qs=$(settings --user 0 get secure sysui_qs_tiles 2>/dev/null) || return 2
+  case "$_tile_qs" in
+    null) return 1 ;;  # AOSP: no setting saved.
+    ''|*[[:space:]]*) return 2 ;;  # Empty/error output isn't proof of absence.
+  esac
+  case ",$_tile_qs," in
+    *",custom($TILE_PKG/.MagpieTileService),"*|*",custom($TILE_PKG/$TILE_PKG.MagpieTileService),"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# App 点击和开机对账用同一把锁；目录独立于 magpie_path。不改已有目录权限。
+# 在子 shell 调用，fd 随它关闭，不能覆盖调用者的启停锁或补装锁。
+tile_launcher_lock() {
+  magpie_path_unlinked "$TILE_LAUNCHER_DIR" &&
+    cd -P "$TILE_LAUNCHER_DIR" 2>/dev/null && [ "$(pwd -P)" = "$TILE_LAUNCHER_DIR" ] || return 1
+  _tile_lk=./.tile-launcher.flock
+  if ! magpie_pick_flock || [ -L "$_tile_lk" ] ||
+      { [ -e "$_tile_lk" ] && ! magpie_single_regular_file "$_tile_lk"; }; then return 1; fi
+  exec 7>>"$_tile_lk"
+  # shellcheck disable=SC3013  # Android ash/mksh 和 Linux dash 都支持 inode 比较
+  [ ! -L "$_tile_lk" ] && [ "$_tile_lk" -ef /proc/self/fd/7 ] || return 1
+  _tile_wait=0
+  until magpie_flock -n 7; do
+    [ "$_tile_wait" -lt 40 ] || return 1
+    sleep 0.1 || return 1
+    _tile_wait=$((_tile_wait + 1))
+  done
+}
+
+tile_launcher_publish() (
+  umask 077
+  if [ -e "$TILE_LAUNCHER_STATE" ] || [ -L "$TILE_LAUNCHER_STATE" ]; then
+    magpie_single_regular_file "$TILE_LAUNCHER_STATE" || exit 1
+  fi
+  _tile_tmp=$(mktemp ./.tile_launcher_state.XXXXXX) || exit 1
+  trap 'rm -f "$_tile_tmp"' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  printf '%s\n' "$1" > "$_tile_tmp" && mv -f "$_tile_tmp" "$TILE_LAUNCHER_STATE"
+)
+
+# 成功持久化后由 App 用 DONT_KILL_APP 切换 alias；不能用 pm 杀掉前台 App。
+# 旧隐藏标记不必删除：只要新记录存在，重启也绝不会回退到旧标记。
+tile_set_launcher() (
+  umask 077
+  case "$1" in hidden|visible) ;; *) exit 1 ;; esac
+  magpie_path_unlinked "$TILE_LAUNCHER_DIR" && mkdir -p "$TILE_LAUNCHER_DIR" && tile_launcher_lock || exit 1
+  if [ "$1" = hidden ]; then
+    tile_launcher_added
+    case "$?" in 0) ;; 1) echo no_tile; exit 3 ;; *) exit 1 ;; esac
+  fi
+  tile_launcher_publish "$1" || exit 1
+  printf '%s\n' "$1"
+)
+
+tile_reconcile_launcher() (
+  umask 077
+  [ -d "$TILE_LAUNCHER_DIR" ] || exit 0
+  [ -e "$TILE_LAUNCHER_DIR/$TILE_LAUNCHER_STATE" ] || [ -L "$TILE_LAUNCHER_DIR/$TILE_LAUNCHER_STATE" ] ||
+    [ -e "$TILE_LAUNCHER_DIR/$TILE_LAUNCHER_LEGACY" ] || exit 0
+  tile_launcher_lock || exit 1
+  if [ -e "$TILE_LAUNCHER_STATE" ] || [ -L "$TILE_LAUNCHER_STATE" ]; then
+    magpie_single_regular_file "$TILE_LAUNCHER_STATE" || exit 1
+    _tile_mode=$(head -c 16 "$TILE_LAUNCHER_STATE") || exit 1
+  else
+    [ ! -L run ] && magpie_single_regular_file "$TILE_LAUNCHER_LEGACY" || exit 0
+    _tile_mode=hidden
+  fi
+  case "$_tile_mode" in
+    hidden)
+      tile_launcher_added
+      case "$?" in 0) ;; 1) _tile_mode=visible ;; *) exit 0 ;; esac ;;
+    visible) ;;
+    *) exit 1 ;;
+  esac
+  tile_launcher_apply "$_tile_mode"
+)
+
+tile_launcher_apply() {
   _comp="$TILE_PKG/.Launcher"
+  if [ "$1" = visible ]; then
+    pm enable --user 0 "$_comp" >/dev/null 2>&1
+    return "$?"
+  fi
 
   # AOSP 只有非空列表才打印 disabledComponents，段尾不保证有空行。
   # 仅认目标 Package / User 0 / disabledComponents 内更深缩进的完整类名；
@@ -126,9 +199,5 @@ tile_reconcile_launcher() {
     return 0
   fi
 
-  if pm disable --user 0 "$_comp" >/dev/null 2>&1; then
-    echo "已按用户设置重新隐藏桌面图标"
-    return 0
-  fi
-  return 1
+  pm disable --user 0 "$_comp" >/dev/null 2>&1
 }

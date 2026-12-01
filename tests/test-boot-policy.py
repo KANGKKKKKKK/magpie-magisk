@@ -51,7 +51,8 @@ class BootPolicyTest(unittest.TestCase):
         if not cut:
             raise RuntimeError("cannot locate boot entry")
         self.worker.write_text(setup + 'install_pending_tile_app >>"$WATCH_LOG" 2>&1\n')
-        shutil.copyfile(ROOT / "scripts/tile-app.sh", self.scripts / "tile-app.sh")
+        self.tile = self.scripts / "tile-app.sh"
+        self.tile.write_text(relocated("scripts/tile-app.sh"))
         (self.scripts / "magpie.service").write_text('echo "$1" >> "$FIX/verbs"\n')
         (self.mod / "magpie-tile.apk").write_text("fixture only\n")
         (self.mod / "tile-version").write_text("1\n")
@@ -63,11 +64,16 @@ class BootPolicyTest(unittest.TestCase):
                         MOD=str(self.mod), FLAG=str(self.pending), MAGPIE_CONF=str(self.conf),
                         MAGPIE_WATCH_INTERVAL="997", LC_ALL="C")
         self.stub("getprop", "echo 1")
+        self.stub("settings", '''[ "$*" = '--user 0 get secure sysui_qs_tiles' ] || exit 2
+[ "${QS_RC:-0}" = 0 ] || exit "$QS_RC"
+printf '%s\\n' "${QS-wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt}"
+''')
         self.stub("pm", '''case "$1" in
   list|dump) exit 0 ;;
   install) echo attempt >> "$FIX/attempts"
            [ "$(wc -l < "$FIX/attempts")" -eq "${SUCCEED_ON:-0}" ] && echo Success ;;
   disable) echo hidden >> "$FIX/hidden" ;;
+  enable) echo visible >> "$FIX/visible" ;;
   *) exit 1 ;;
 esac''')
         self.stub("sleep", '''case "$1" in
@@ -249,6 +255,55 @@ esac''')
         (self.run_dir / ".tile_launcher_hidden").touch()
         self.job()
         self.assertEqual((self.lines("hidden"), self.lines("attempts"), self.lock.exists()), (["hidden"], [], False))
+
+    def save_launcher(self, state, **env):
+        return subprocess.run(["sh", "-c", '. "$1"; . "$2"; tile_set_launcher "$3"',
+                               "fixture", self.lib, self.tile, state],
+                              cwd=self.base, env={**self.env, **env}, timeout=8,
+                              capture_output=True, text=True)
+
+    def test_launcher_preference_is_independent_of_custom_gateway_path(self):
+        custom = self.adb / "magpie-other"
+        (custom / "run").mkdir(parents=True)
+        self.conf.write_text(f'magpie_path="{custom}"\n')
+        result = self.save_launcher("hidden", QS="custom(com.ruin.magpie.tile/com.ruin.magpie.tile.MagpieTileService)")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "hidden"))
+        pref = self.owned / ".tile_launcher_state"
+        self.assertEqual((pref.read_text(), mode(pref)), ("hidden\n", 0o600))
+        self.job()
+        self.assertEqual(self.lines("hidden"), ["hidden"])
+        self.assertFalse((custom / pref.name).exists())
+
+    def test_explicit_visible_wins_even_if_old_hidden_flag_remains(self):
+        legacy = self.run_dir / ".tile_launcher_hidden"
+        legacy.touch()
+        self.assertEqual(self.save_launcher("visible").stdout.strip(), "visible")
+        self.job()
+        self.assertTrue(legacy.exists())
+        self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], ["visible"]))
+
+    def test_hide_requires_exact_user_zero_tile_and_a_successful_query(self):
+        for qs, rc, out in (("wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)", "0", "no_tile"),
+                            ("custom(com.ruin.magpie.tile/.MagpieTileService)", "1", "")):
+            res = self.save_launcher("hidden", QS=qs, QS_RC=rc)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip(), out)
+            self.assertFalse((self.owned / ".tile_launcher_state").exists())
+        self.assertEqual(self.lines("hidden"), [])
+
+    def test_boot_with_tile_removed_recovers_launcher(self):
+        self.assertEqual(self.save_launcher("hidden").returncode, 0)
+        self.job(QS="wifi")
+        self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], ["visible"]))
+
+    def test_launcher_publish_failure_does_not_clobber_preference(self):
+        path = self.base / "outside"
+        path.write_text("keep\n")
+        pref = self.owned / ".tile_launcher_state"
+        pref.symlink_to(path)
+        res = self.save_launcher("visible")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual((res.stdout, path.read_text(), pref.is_symlink()), ("", "keep\n", True))
 
     def test_linked_or_unavailable_lock_does_not_consume_intent(self):
         self.pending.touch()

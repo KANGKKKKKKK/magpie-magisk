@@ -258,7 +258,20 @@ running() {
   # 只认 serve 主进程。MCP 子进程（magpie mcp vision/search/image）也叫 magpie，
   # 用 pidof | head -1 会取到它们，导致判断错误、stop 杀错进程。
   # 探测本身只读；pidfile 的维护由持锁的 start/stop 负责。
+  command -v magpie_main_pid >/dev/null 2>&1 || return 2
   magpie_main_pid
+}
+
+# 样本只有核验成功才能用于条件启停。PID 空/非数字和任何读失败都不是停止。
+probe_service_state() {
+  _probe_pid=$(running)
+  case "$?:$_probe_pid" in
+    0:*)
+      case "$_probe_pid" in ''|0|0*|*[!0-9]*) ;; *) _probe_state=running; return 0 ;; esac ;;
+    1:) _probe_state=stopped; return 0 ;;
+  esac
+  _probe_state=unknown
+  return 1
 }
 
 # 与只读探测共用 lib.sh 的精确 argv / 本体身份判断，不再比较「第一个」PID：
@@ -457,7 +470,12 @@ start() {
     # 消耗的是锁内观察的结果，而不是看门狗在锁外看到的旧快照。
     has_stop_request && return 2
     magpie_stop_intent_current "$USER_STOPPED" && return 2
-  else
+  fi
+  if ! probe_service_state; then
+    log Warn "无法确认服务状态，未执行启动"
+    return 4
+  fi
+  if [ "${1:-manual}" != auto ]; then
     with_stop_intent_lock clear_manual_stop_intent
     _start_intent_rc=$?
     if [ "$_start_intent_rc" -ne 0 ]; then
@@ -470,9 +488,14 @@ start() {
   # Remove the credential-bearing cache produced by older releases, including
   # when this start request finds the service already running.
   rm -f "$RUN/web.url" "$RUN/.web.url.$$" 2>/dev/null
-  if pid=$(running); then
-    echo "$pid" > "$PIDFILE" 2>/dev/null
-    log Info "已在运行 (PID $pid)"
+  # 清理过程中原进程可能已经退出；不能报告一条旧 PID 或按未知状态派生。
+  if ! probe_service_state; then
+    log Warn "无法确认服务状态，未执行启动"
+    return 4
+  fi
+  if [ "$_probe_state" = running ]; then
+    echo "$_probe_pid" > "$PIDFILE" 2>/dev/null
+    log Info "已在运行 (PID $_probe_pid)"
     return 0
   fi
 
@@ -588,7 +611,13 @@ stop() {
   # 全量后置核验，而不是只相信 kill 返回值/第一个主进程。期间出现新的
   # serve/MCP 也要报告停止失败，让直接 stop 和 restart 都能失败关闭。
   _stop_mains=$(magpie_command_pids serve 2>/dev/null)
+  _stop_main_rc=$?
   _stop_mcps=$(magpie_mcp_pids 2>/dev/null)
+  _stop_mcp_rc=$?
+  if [ "$_stop_main_rc" -gt 1 ] || [ "$_stop_mcp_rc" -gt 1 ]; then
+    log Error "无法核验是否已经停净，保留 PID 文件"
+    _stop_result=1
+  fi
   if [ -n "$_stop_mains$_stop_mcps" ]; then
     log Error "停止失败，仍有服务进程 (serve: ${_stop_mains:-无}; mcp: ${_stop_mcps:-无})"
     _stop_result=1
@@ -622,11 +651,11 @@ trap 'exit 129' HUP
 
 # stop 的停止意图需要在等锁前发布；只为写操作准备 run，不触碰 data。
 case "$1" in
-  toggle-if)
+  toggle-if|toggle-if-verified)
     case "${2:-}:$#" in running:2|stopped:2) ;; *) echo failed; exit 1 ;; esac ;;
 esac
 case "$1" in
-  auto-start|start|stop|restart|toggle|toggle-if)
+  auto-start|start|stop|restart|toggle|toggle-if|toggle-if-verified)
     [ ! -L "$RUN" ] && mkdir -p "$RUN" || exit 1 ;;
 esac
 
@@ -674,7 +703,16 @@ case "$1" in
     end_stop_request || _rc=1
     if [ "$_rc" -eq 0 ]; then start; _rc=$?; fi
     sync_status; exit "$_rc" ;;
-  status)  pid=$(running) && echo "running (PID $pid)" || echo "stopped" ;;
+  status|tile-status)
+    probe_service_state || { echo unknown; exit 4; }
+    if [ "$_probe_state" = running ]; then printf 'running (PID %s)\n' "$_probe_pid"
+    else echo stopped; fi ;;
+  tile-launcher)
+    _tile_helper="$(dirname "$0")/tile-app.sh"
+    [ "$#" = 2 ] && [ -f "$_tile_helper" ] || exit 1
+    . "$_tile_helper"
+    tile_set_launcher "$2"
+    exit "$?" ;;
   # 给普通前台 App 的外部浏览器提供不带密钥的面板地址；不能把 web.key
   # 或 ?k=... 放进通用 Intent、剪贴板或状态快照。
   panel-url)
@@ -692,39 +730,37 @@ case "$1" in
 
   # 旧 toggle 继续给 CLI / 旧磁贴使用。新磁贴必须明确自己看到的状态，
   # 进锁后若状态已变，只让客户端刷新，绝不把这次点按改成相反动作。
-  toggle|toggle-if)
+  toggle|toggle-if|toggle-if-verified)
     acquire_service_lock || exit 1
-    if pid=$(running); then _toggle_actual=running; else _toggle_actual=stopped; fi
-    if [ "$1" = toggle-if ] && [ "$2" != "$_toggle_actual" ]; then
-      printf 'stale %s\n' "$_toggle_actual"
+    probe_service_state || { echo unknown; exit 4; }
+    if [ "$1" != toggle ] && [ "$2" != "$_probe_state" ]; then
+      printf 'stale %s\n' "$_probe_state"
       exit 3
     fi
-    if [ "$_toggle_actual" = running ]; then
+    if [ "$_probe_state" = running ]; then
       begin_stop_request || { echo failed; exit 1; }
       stop; _rc=$?
       end_stop_request || _rc=1
       sync_status
-      if [ "$_rc" -ne 0 ] || running >/dev/null; then
-        echo "failed"; _rc=1
+      probe_service_state || { echo unknown; exit 4; }
+      if [ "$_rc" -eq 0 ] && [ "$_probe_state" = stopped ]; then
+        echo stopped
       else
-        echo "stopped"
+        echo failed; _rc=1
       fi
-      exit $_rc
+      exit "$_rc"
     fi
-    start
-    _rc=$?
+    start; _rc=$?
+    [ "$_rc" -ne 4 ] || { echo unknown; exit 4; }
     sync_status
-    # start 的返回值不是服务状态：较新的 stop 可让它取消（2），即使返回
-    # 成功，进程也可能已经退出。只按后置探测输出 running。
-    if [ "$_rc" -eq 2 ]; then
-      if running >/dev/null; then echo "failed"; _rc=1; else echo "stopped"; fi
-    elif [ "$_rc" -eq 0 ] && running >/dev/null; then
-      echo "running"
-    else
-      echo "failed"
-      [ "$_rc" -ne 0 ] || _rc=1
-    fi
-    exit $_rc
+    # start 的退出码不是服务状态：进程可能已退出，或启动被较新的 stop 取消。
+    probe_service_state || { echo unknown; exit 4; }
+    case "$_rc:$_probe_state" in
+      2:stopped) echo stopped ;;
+      0:running) echo running ;;
+      *) echo failed; [ "$_rc" -ne 0 ] || _rc=1 ;;
+    esac
+    exit "$_rc"
     ;;
 
   *)       echo "用法: $0 {start|stop|restart|status|panel-url|webui-url|auto-start|toggle|toggle-if <running|stopped>}"; exit 1 ;;

@@ -24,6 +24,7 @@ STUBS = {
 package android.content;
 public class Context {
     public String getString(int id) { return "resource-" + id; }
+    public String getString(int id, Object... args) { return getString(id) + ":" + args[0]; }
 }
 ''',
     "android/content/ComponentName.java": r'''
@@ -130,7 +131,7 @@ final class R {
     static final class string {
         static final int tile_label = 1, state_running = 2, state_stopped = 3,
             state_no_root = 4, state_failed = 5, state_unavailable = 6,
-            state_unknown = 7, state_working = 8;
+            state_unknown = 7, state_working = 8, state_checking = 9, state_retry_tap = 10;
     }
     static final class drawable { static final int ic_tile = 1; }
 }
@@ -207,15 +208,20 @@ public final class TileLifecycleHarness {
         service.onStartListening();
         return service;
     }
-    private static void expect(MagpieTileService service, String state) {
+    private static void expect(MagpieTileService service, String state) { expect(service, state, false); }
+    private static void expect(MagpieTileService service, String state, boolean retry) {
         int resource, tileState;
         switch (state) {
             case "running": resource = R.string.state_running; tileState = Tile.STATE_ACTIVE; break;
             case "stopped": resource = R.string.state_stopped; tileState = Tile.STATE_INACTIVE; break;
+            case "checking": resource = R.string.state_checking; tileState = Tile.STATE_UNAVAILABLE; break;
+            case "unknown": resource = R.string.state_unknown; tileState = Tile.STATE_INACTIVE; break;
             default: resource = R.string.state_working; tileState = Tile.STATE_UNAVAILABLE;
         }
         check(service.tile.state == tileState, state + ": wrong tile state " + service.tile.state);
-        check(service.tile.subtitle.equals(service.getString(resource)), state + ": wrong subtitle");
+        String subtitle = service.getString(resource);
+        if (retry) subtitle = service.getString(R.string.state_retry_tap, subtitle);
+        check(service.tile.subtitle.equals(subtitle), state + ": wrong subtitle " + service.tile.subtitle);
     }
     private static void counts(int reads, int toggles) {
         check(Shell.count(Shell.statusCommand()) == reads, "duplicate or missing status read");
@@ -400,7 +406,7 @@ public final class TileLifecycleHarness {
                 counts(1, 0);
                 old.onDestroy();
                 finishRead("running");
-                expect(current, "running");
+                expect(current, "running", true);
                 current.onClick();
                 counts(1, 1);
                 Shell.repeatFirst("running");
@@ -454,8 +460,9 @@ public final class TileLifecycleHarness {
                 check(Shell.count(Shell.toggleIfCommand("running")) == 1, "painted running was not sent");
                 Shell.complete("toggle", new Shell.Result(false, "stale stopped", ""));
                 counts(2, 1);
+                expect(service, "checking");
                 finishRead("stopped");
-                expect(service, "stopped");
+                expect(service, "stopped", true);
                 service.onClick();
                 check(Shell.count(Shell.toggleIfCommand("stopped")) == 1, "painted stopped was not sent");
                 Shell.complete("toggle", new Shell.Result(false, "usage: old controller", ""));
@@ -467,15 +474,34 @@ public final class TileLifecycleHarness {
                 MagpieTileService service = running();
                 SystemClock.now += 5001L;
                 service.onClick();
+                expect(service, "checking");
                 counts(2, 0);
-                finishRead("stopped");
+                finishRead("running"); // An unchanged state still gets visible feedback.
+                expect(service, "running", true);
+                counts(2, 0);
+                service.onClick();
+                expect(service, "working");
+                counts(2, 1);
+                finishToggle("stopped");
                 expect(service, "stopped");
+                break;
+            }
+            case "unknown_read_after_tap_does_not_arm_toggle": {
+                MagpieTileService service = running();
+                SystemClock.now += 5001L;
+                service.onClick();
+                expect(service, "checking");
+                Shell.complete(Shell.statusCommand(), new Shell.Result(false, "unknown", ""));
+                expect(service, "unknown");
+                service.onClick();
+                expect(service, "checking");
+                counts(3, 0);
                 break;
             }
             case "timed_out_action_never_replays": {
                 MagpieTileService service = running();
                 service.onClick();
-                Shell.complete("toggle", new Shell.Result(false, "running", "timed out"));
+                Shell.complete("toggle", new Shell.Result(false, "stale stopped", "timed out"));
                 counts(2, 1);
                 finishRead("running");
                 expect(service, "running");
@@ -584,6 +610,9 @@ class TileLifecycleTest(unittest.TestCase):
 
     def test_expired_cached_paint_refreshes_without_control(self):
         self.run_scenario("expired_cache_does_not_control")
+
+    def test_unknown_read_after_tap_does_not_arm_toggle(self):
+        self.run_scenario("unknown_read_after_tap_does_not_arm_toggle")
 
     def test_ambiguous_timeout_never_replays(self):
         self.run_scenario("timed_out_action_never_replays")

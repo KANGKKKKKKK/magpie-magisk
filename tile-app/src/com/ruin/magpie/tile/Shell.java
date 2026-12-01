@@ -53,18 +53,22 @@ final class Shell {
     }
 
     static String statusCommand() {
-        return "if [ -d " + MODULE_DIR + " ]; then " + bounded("status")
+        return "if [ -d " + MODULE_DIR + " ]; then " + bounded("tile-status")
                 + "; else echo " + NO_MODULE + "; fi";
     }
 
-    /** 不使用旧 toggle 的参数扩展：旧控制器会忽略参数并实际反转。 */
+    /** 独立命令名防止混装时落到旧控制器（旧版不区分探测失败和停止）。 */
     static String toggleIfCommand(String expected) {
         final String operation;
-        if ("running".equals(expected)) operation = "toggle-if running";
-        else if ("stopped".equals(expected)) operation = "toggle-if stopped";
+        if ("running".equals(expected)) operation = "toggle-if-verified running";
+        else if ("stopped".equals(expected)) operation = "toggle-if-verified stopped";
         else throw new IllegalArgumentException("unknown expected tile state");
         return "if [ -d " + MODULE_DIR + " ]; then " + bounded(operation)
                 + "; else echo " + NO_MODULE + "; fi";
+    }
+
+    static String launcherCommand(boolean hidden) {
+        return bounded(hidden ? "tile-launcher hidden" : "tile-launcher visible");
     }
 
     static String panelUrlCommand() {

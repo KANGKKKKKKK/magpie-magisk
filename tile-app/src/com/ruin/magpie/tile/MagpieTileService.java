@@ -43,6 +43,7 @@ public class MagpieTileService extends TileService {
     private boolean listening;
     private long listenEpoch;
     private String paintedState;
+    private boolean retryTap;
 
     /**
      * 拿不到 Tile 对象时的重试间隔。
@@ -66,6 +67,7 @@ public class MagpieTileService extends TileService {
         if (!isCurrentListener()) {
             ++listenEpoch;
             paintedState = null;
+            retryTap = false;
         }
         listening = true;
         currentListener = new WeakReference<>(this);
@@ -83,8 +85,8 @@ public class MagpieTileService extends TileService {
 
     private void readStatus() {
         if (!isCurrentListener()) return;
-        // Keep a known value visible while reading; never invent 'stopped'.
-        render(STATE.lastState() != null ? STATE.lastState() : "working");
+        // A tap that cannot act is read-only and visibly different from a toggle.
+        render(retryTap ? "checking" : STATE.lastState() != null ? STATE.lastState() : "working");
         final long request = STATE.beginRead();
         if (request == -1L) return; // Coalesce repeated SystemUI callbacks.
         Shell.run(Shell.statusCommand(), new Shell.Callback<Shell.Result>() {
@@ -144,11 +146,13 @@ public class MagpieTileService extends TileService {
         if (!isCurrentListener() || epoch != listenEpoch || STATE.isBusy()) return;
         if (paint != renderSeq || (!"running".equals(expected) && !"stopped".equals(expected))
                 || !expected.equals(STATE.freshState(SystemClock.elapsedRealtime(), CACHE_MS))) {
+            retryTap = true;
             readStatus();
             return;
         }
         final long request = STATE.beginToggle();
         if (request == -1L) return;
+        retryTap = false;
         render("working");
         Shell.run(Shell.toggleIfCommand(expected), new Shell.Callback<Shell.Result>() {
             @Override
@@ -159,7 +163,15 @@ public class MagpieTileService extends TileService {
                     // 失配、旧控制器拒绝以及超时都只重读。不降级到旧 toggle，也不重放动作。
                     STATE.invalidateCache();
                     MagpieTileService listener = currentListener.get();
-                    if (listener != null) listener.readStatus();
+                    if (listener != null) {
+                        // A stale reply guarantees no action was taken; an ambiguous
+                        // timeout does not, so never prompt another tap on that basis.
+                        if (r != null && !r.ok && (r.err == null || r.err.trim().isEmpty())
+                                && r.out != null && r.out.trim().matches("stale (running|stopped)")) {
+                            listener.retryTap = true;
+                        }
+                        listener.readStatus();
+                    }
                 } else {
                     renderCurrent(state);
                 }
@@ -185,6 +197,7 @@ public class MagpieTileService extends TileService {
         listening = false;
         ++listenEpoch;
         paintedState = null;
+        retryTap = false;
         // A late stop/destroy from an older instance must not clear its replacement
         // or invalidate the replacement's pending render retries. Never release busy here.
         if (currentListener.get() == this) {
@@ -257,6 +270,10 @@ public class MagpieTileService extends TileService {
             label = getString(R.string.tile_label);
             sub = getString(R.string.state_unknown);
             tileState = Tile.STATE_INACTIVE;
+        } else if ("checking".equals(state)) {
+            label = getString(R.string.tile_label);
+            sub = getString(R.string.state_checking);
+            tileState = Tile.STATE_UNAVAILABLE;
         } else {
             // working：显示处理中，同时置灰防止连点
             label = getString(R.string.tile_label);
@@ -264,6 +281,9 @@ public class MagpieTileService extends TileService {
             tileState = Tile.STATE_UNAVAILABLE;
         }
 
+        if (retryTap && ("running".equals(state) || "stopped".equals(state))) {
+            sub = getString(R.string.state_retry_tap, sub);
+        }
         tile.setLabel(label);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.setSubtitle(sub);
