@@ -201,7 +201,7 @@ final class SelfCheck {
         int alive = num(get("alive"));
         int frozen = num(get("frozen"));
         if (alive < 0 || frozen < 0 || frozen > alive) {
-            out.add("! 磁贴进程/冻结状态未知（字段缺失、无效或计数矛盾）");
+            out.add("· 磁贴进程/冻结状态未知：没有读到可核验的信息，不代表磁贴被冻结");
         } else if (alive == 0) {
             out.add("✓ 磁贴进程没在跑，展开时才拉起");
         } else if (frozen == 0) {

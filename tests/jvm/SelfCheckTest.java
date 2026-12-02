@@ -275,7 +275,7 @@ public class SelfCheckTest {
             }
         }
         String r = run(field("frozen", "unknown"));
-        has("零进程但冻结查询失败-仍未知", r, "进程/冻结状态未知");
+        has("零进程但冻结查询失败-仍未知", r, "磁贴进程/冻结状态未知：没有读到可核验的信息，不代表磁贴被冻结");
         not("零进程但冻结查询失败-不报健康", r, "✓ 磁贴进程");
         not("零进程但冻结查询失败-不说按需启动", r, "展开时才拉起");
         r = run(field("frozen", "1"));

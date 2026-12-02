@@ -34,7 +34,7 @@
     <string name="root_ok">已获得 root 权限</string>
     <string name="root_failed">没能获得 root 权限</string>
     <string name="module_missing">没找到 magpie 模块（/data/adb/modules/magpie）。先刷入模块再来。</string>
-    <string name="tile_hint">装好后请在「控制中心 → 编辑」里把 Magpie 磁贴拖出来。</string>
+    <string name="tile_hint">如果还没添加 Magpie 磁贴，可在「控制中心 → 编辑」里添加。</string>
 
     <!-- 桌面图标开关 -->
     <string name="label_launcher">桌面图标</string>
