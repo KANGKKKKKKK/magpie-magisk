@@ -31,7 +31,12 @@ MOCK
 cat > "$B/bin/settings" <<'MOCK'
 #!/bin/sh
 case "$*" in
+  '--user 0 get secure oplus_sysui_qs_tiles')
+    "$HOST_CAT" "$FIX/qs.oplus"
+    if [ -r "$FIX/qs.oplus.err" ]; then "$HOST_CAT" "$FIX/qs.oplus.err" >&2; fi
+    exit "$OPLUS_QS_RC" ;;
   '--user 0 get secure sysui_qs_tiles')
+    : > "$FIX/standard-read"
     "$HOST_CAT" "$FIX/qs"
     if [ -r "$FIX/qs.err" ]; then "$HOST_CAT" "$FIX/qs.err" >&2; fi
     exit "$QS_RC" ;;
@@ -103,11 +108,12 @@ MOCK
 build() {
   rm -rf "$FIX"; mkdir -p "$FIX/modules/magpie/scripts" "$FIX/proc/11" \
     "$FIX/cgroup/uid_10330/pid_11" "$FIX/system"
-  PM_RC=0; QS_RC=0; DUMP_RC=0; SQL_RC=0; LS_RC=0; SVC_RC=0
-  export PM_RC QS_RC DUMP_RC SQL_RC LS_RC SVC_RC
+  PM_RC=0; QS_RC=0; OPLUS_QS_RC=0; DUMP_RC=0; SQL_RC=0; LS_RC=0; SVC_RC=0
+  export PM_RC QS_RC OPLUS_QS_RC DUMP_RC SQL_RC LS_RC SVC_RC
   cp "$B/magisk.mock" "$B/bin/magisk"
   printf 'package:com.ruin.magpie.tile versionCode:88 uid:10330\n' > "$FIX/packages"
   printf 'wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt\n' > "$FIX/qs"
+  printf 'null\n' > "$FIX/qs.oplus"
   printf 'spec=custom(com.ruin.magpie.tile/.MagpieTileService),secondaryLabel=运行中,more=value]\n' > "$FIX/dump"
   printf 'policy=2\n' > "$FIX/sql"
   printf 'running (PID 41)\n' > "$FIX/svc"
@@ -200,6 +206,31 @@ build; mv "$FIX/qs" "$FIX/qs.err"; : > "$FIX/qs"; run_check
 expect inqs unknown "仅标准错误包含目标项不能证明已添加"
 build; printf 'Error:\n' > "$FIX/qs"; run_check
 expect inqs unknown "无正文的错误标签不能当成磁贴列表"
+
+echo "== ColorOS 独立控制中心布局"
+build; printf 'wifi,bt\n' > "$FIX/qs"
+printf 'wifi, custom(com.ruin.magpie.tile/.MagpieTileService), bt\n' > "$FIX/qs.oplus"; run_check
+expect inqs 1 "只有 Oplus 布局含目标时也能识别已添加"
+[ ! -e "$FIX/standard-read" ] && ok "有独立布局时不读取旧列表" || bad "读取了旧列表"
+build; printf 'wifi,custom(com.ruin.magpie.tile/com.ruin.magpie.tile.MagpieTileService),bt\n' > "$FIX/qs.oplus"
+QS_RC=1; rm "$B/bin/magisk"; run_check
+expect inqs 1 "独立布局支持全类名，无需标准键或 Magisk 记录"
+build; printf 'wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)\n' > "$FIX/qs.oplus"; run_check
+expect inqs 0 "Oplus 近似项和旧列表里的目标都不能冒充已放置"
+build; printf 'default,wifi\n' > "$FIX/qs.oplus"; run_check
+expect inqs unknown "独立默认布局未知时不采信旧列表"
+build; printf '{"tiles":["custom(com.ruin.magpie.tile/.MagpieTileService)"]}\n' > "$FIX/qs.oplus"; run_check
+expect inqs unknown "不能在未知格式里仅凭子串判定已添加"
+build; : > "$FIX/qs.oplus"; run_check
+expect inqs unknown "空输出不同于成功读取的 null"
+build; printf 'Error: denied\n' > "$FIX/qs.oplus.err"; run_check
+expect inqs unknown "厂商键有 stderr 时不回退到旧列表"
+build; OPLUS_QS_RC=1; run_check
+expect inqs unknown "厂商键查询失败时不回退到旧列表"
+build; run_check
+expect inqs 1 "厂商键明确未设置时沿用标准布局"
+[ -f "$FIX/standard-read" ] && ok "null 确实走标准键" || bad "没有回退标准键"
+
 build; mv "$B/tile-app.sh" "$B/saved-helper.sh"; run_check
 expect inqs unknown "共享判据缺失时不编造结果"
 expect svc running "共享判据缺失不影响独立的服务诊断"

@@ -64,9 +64,15 @@ class BootPolicyTest(unittest.TestCase):
                         MOD=str(self.mod), FLAG=str(self.pending), MAGPIE_CONF=str(self.conf),
                         MAGPIE_WATCH_INTERVAL="997", LC_ALL="C")
         self.stub("getprop", "echo 1")
-        self.stub("settings", '''[ "$*" = '--user 0 get secure sysui_qs_tiles' ] || exit 2
-[ "${QS_RC:-0}" = 0 ] || exit "$QS_RC"
-printf '%s\\n' "${QS-wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt}"
+        self.stub("settings", '''case "$*" in
+  '--user 0 get secure oplus_sysui_qs_tiles')
+    printf '%s\\n' "${OPLUS_QS-null}"
+    exit "${OPLUS_QS_RC:-0}" ;;
+  '--user 0 get secure sysui_qs_tiles')
+    printf '%s\\n' "${QS-wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt}"
+    exit "${QS_RC:-0}" ;;
+  *) exit 2 ;;
+esac
 ''')
         self.stub("pm", '''case "$1" in
   list|dump) exit 0 ;;
@@ -312,6 +318,36 @@ esac''')
         self.assertEqual(self.save_launcher("hidden").returncode, 0)
         self.job(QS="wifi")
         self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], ["visible"]))
+
+    def test_oplus_placement_allows_hide_and_boot_reconciles(self):
+        oplus = "wifi, custom(com.ruin.magpie.tile/.MagpieTileService), bt"
+        result = self.save_launcher("hidden", QS="wifi", OPLUS_QS=oplus)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "hidden"))
+        self.assertEqual((self.owned / ".tile_launcher_state").read_text(), "hidden\n")
+        self.job(QS="wifi", OPLUS_QS=oplus)
+        self.assertEqual((self.lines("hidden"), self.lines("visible")), (["hidden"], []))
+
+    def test_oplus_removal_wins_over_stale_standard_layout(self):
+        self.assertEqual(self.save_launcher("hidden").returncode, 0)
+        denied = self.save_launcher("hidden", OPLUS_QS="wifi,bt")
+        self.assertEqual((denied.returncode, denied.stdout.strip()), (3, "no_tile"))
+        self.job(OPLUS_QS="wifi,bt")
+        self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], ["visible"]))
+
+    def test_oplus_unknown_never_hides_using_old_layout(self):
+        pref = self.owned / ".tile_launcher_state"
+        for args in ({"OPLUS_QS_RC": "1"}, {"OPLUS_QS": "default"}, {"OPLUS_QS": "Error: denied"}):
+            with self.subTest(**args):
+                result = self.save_launcher("hidden", **args)
+                self.assertEqual((result.returncode, result.stdout.strip()), (4, "tile_unknown"))
+                self.assertFalse(pref.exists())
+        self.assertEqual(self.save_launcher("hidden").returncode, 0)
+        self.job(OPLUS_QS_RC="1")
+        self.assertEqual((self.lines("hidden"), self.lines("visible")), ([], []))
+        self.assertEqual(pref.read_text(), "hidden\n")
+        result = self.save_launcher("visible", OPLUS_QS_RC="1", QS_RC="1")
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "visible"))
+        self.assertEqual(pref.read_text(), "visible\n")
 
     def test_launcher_publish_failure_does_not_clobber_preference(self):
         path = self.base / "outside"

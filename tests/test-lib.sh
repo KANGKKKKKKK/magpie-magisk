@@ -460,8 +460,11 @@ rm -rf "$_tl"; mkdir -p "$_tl/bin" "$_tl/run"
 sed "s#^TILE_LAUNCHER_DIR=.*#TILE_LAUNCHER_DIR=$_tl#" "$HERE/../scripts/tile-app.sh" > "$_tl/tile-app.sh"
 cat > "$_tl/bin/settings" <<'EOF'
 #!/bin/sh
-[ "$*" = '--user 0 get secure sysui_qs_tiles' ] || exit 2
-printf '%s\n' 'wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt'
+case "$*" in
+  '--user 0 get secure oplus_sysui_qs_tiles') printf '%s\n' null ;;
+  '--user 0 get secure sysui_qs_tiles') printf '%s\n' 'wifi,custom(com.ruin.magpie.tile/.MagpieTileService),bt' ;;
+  *) exit 2 ;;
+esac
 EOF
 chmod 755 "$_tl/bin/settings"
 cat > "$_tl/bin/pm" <<'EOF'

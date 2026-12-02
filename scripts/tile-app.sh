@@ -68,18 +68,18 @@ TILE_LAUNCHER_DIR=/data/adb/magpie
 TILE_LAUNCHER_STATE=.tile_launcher_state
 TILE_LAUNCHER_LEGACY=run/.tile_launcher_hidden
 
-# 隐藏、开机对账和自查都以 User 0 的已保存列表为准。0=已添加，1=明确未添加，2=未知。
-# AOSP 会对每项去首尾空白，缺值或 default 可能从系统资源加载默认布局。
-# 不把读取失败、不完整文本或默认布局当成未添加，也不从磁贴副标题推断已放置。
-tile_launcher_added() (
+# 读 User 0 的已保存布局：0=已添加，1=明确未添加，2=未知，3=该键未设置。
+# AOSP 会对每项去首尾空白；default 或缺值可能从系统资源加载默认布局。
+tile_launcher_check_key() (
   # 在内存里分开两路：标准错误不能冒充列表；有诊断的部分输出也不能采信。
   _tile_qs=$(
     {
-      _tile_err=$(settings --user 0 get secure sysui_qs_tiles 2>&1 1>&3) || exit 2
+      _tile_err=$(settings --user 0 get secure "$1" 2>&1 1>&3) || exit 2
       [ -z "$_tile_err" ]
     } 3>&1
   ) || exit 2
   [ "${#_tile_qs}" -le 16384 ] || exit 2  # Android 外部 printf 的单参数也有上限。
+  if [ "$_tile_qs" = null ]; then exit 3; fi
   _tile_result=$(printf '%s\n' "$_tile_qs" | LC_ALL=C awk -v pkg="$TILE_PKG" '
     NR == 1 {
       n = split($0, tiles, ",")
@@ -104,6 +104,19 @@ tile_launcher_added() (
     }
   ') || exit 2
   case "$_tile_result" in added) exit 0 ;; absent) exit 1 ;; *) exit 2 ;; esac
+)
+
+# ColorOS 的独立控制中心使用另一份布局：不能把普通面板的旧记录当成当前布局。
+# 优先读取厂商键；仅在明确没有保存这个键时回退标准键。读取失败或格式未知保留入口。
+# 隐藏、开机对账和自查共用此三态结果，不从 SystemUI 日志或副标题推断已放置。
+tile_launcher_added() (
+  _tile_layout_rc=0
+  tile_launcher_check_key oplus_sysui_qs_tiles || _tile_layout_rc=$?
+  if [ "$_tile_layout_rc" = 3 ]; then
+    _tile_layout_rc=0
+    tile_launcher_check_key sysui_qs_tiles || _tile_layout_rc=$?
+  fi
+  case "$_tile_layout_rc" in 0|1) exit "$_tile_layout_rc" ;; *) exit 2 ;; esac
 )
 
 # App 点击和开机对账用同一把锁；目录独立于 magpie_path。不改已有目录权限。
