@@ -136,7 +136,7 @@ final class SelfCheck {
         String installed = get("installed");
         if ("0".equals(installed)) {
             out.add("✗ 未检测到磁贴 App 的安装记录");
-            out.add("　请确认 App 是否安装在当前用户");
+            out.add("　请确认 App 是否安装在系统主用户（User 0）");
             return out;
         }
         if (!"1".equals(installed)) {
@@ -156,10 +156,12 @@ final class SelfCheck {
             out.add("　点一次磁贴，在弹窗里允许");
         } else {
             // Magisk/sqlite 是可选项，其他 root 方案下不可用并非自查失败。
-            out.add("· Magisk 授权记录未知（非 Magisk 或查询不可用），跳过该项");
+            out.add("· Magisk 授权记录未知，不代表 KernelSU / APatch 未授权");
         }
 
         String inqs = get("inqs");
+        String layout = layoutSummary(inqs, get("qs_source"), get("qs_state"));
+        if (layout != null) out.add(layout);
         if ("0".equals(inqs)) {
             out.add("! 磁贴不在控制中心");
             out.add("　在控制中心编辑里把 Magpie 拖出来");
@@ -199,7 +201,7 @@ final class SelfCheck {
         int alive = num(get("alive"));
         int frozen = num(get("frozen"));
         if (alive < 0 || frozen < 0 || frozen > alive) {
-            out.add("! 磁贴进程/冻结状态未知（字段缺失、无效或计数矛盾）");
+            out.add("· 磁贴进程/冻结状态未知：没有读到可核验的信息，不代表磁贴被冻结");
         } else if (alive == 0) {
             out.add("✓ 磁贴进程没在跑，展开时才拉起");
         } else if (frozen == 0) {
@@ -209,6 +211,37 @@ final class SelfCheck {
             out.add("　" + freezerHint(get("freezer")));
         }
         return out;
+    }
+
+    /** Optional fields: render known summaries only, never echo an unrecognized value. */
+    private static String layoutSummary(String inqs, String source, String state) {
+        if (state == null) return null;
+        String label;
+        if ("oplus".equals(source)) {
+            label = "ColorOS 独立控制中心";
+        } else if ("standard".equals(source)) {
+            label = "Android 标准列表";
+        } else {
+            return null;
+        }
+        String reason;
+        if ("1".equals(inqs)) {
+            if (!"added".equals(state)) return null;
+            reason = "列表包含 Magpie";
+        } else if ("0".equals(inqs)) {
+            if (!"absent".equals(state)) return null;
+            reason = "列表不含 Magpie";
+        } else {
+            switch (state) {
+                case "unset": reason = "系统未保存列表"; break;
+                case "empty": reason = "列表为空，无法核验"; break;
+                case "default": reason = "仅有默认布局占位，无法核验"; break;
+                case "read_error": reason = "读取失败"; break;
+                case "invalid": reason = "格式无法核验"; break;
+                default: return null;
+            }
+        }
+        return "· 磁贴布局（" + label + "）：" + reason;
     }
 
     private static String freezerHint(String who) {

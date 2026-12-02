@@ -5,7 +5,6 @@
 # done 仅表示协议完整，不表示每项检测成功；可选的 Magisk/sqlite 无需安装。
 
 PKG=com.ruin.magpie.tile
-COMP="$PKG/.MagpieTileService"
 
 # ---- 模块 ----
 if [ -d /data/adb/modules/magpie ]; then
@@ -28,8 +27,8 @@ fi
 echo "svc=$_svc_state"
 
 # ---- 装没装 / UID / 版本 ----
-# 不把 pm 失败或畸形输出当成未安装，也不匹配包名相似的别的 App。
-if ! _packages=$(pm list packages -U --show-versioncode "$PKG" 2>/dev/null); then
+# UID 与布局都限定 User 0；不匹配别的用户或包名相似的 App。
+if ! _packages=$(pm list packages -U --show-versioncode --user 0 "$PKG" 2>/dev/null); then
   echo "installed=unknown"
   echo "done=1"
   exit 0
@@ -49,7 +48,22 @@ if [ -z "$_line" ]; then
   echo "done=1"
   exit 0
 fi
-_uid=$(printf '%s' "$_line" | sed -n 's/.*uid:\([0-9][0-9]*\).*/\1/p')
+# Android UID 的用户号按 100000 分组。只接收一个明确的 User 0 UID 字段。
+_uid=$(
+  set -f
+  _tile_uid=
+  # shellcheck disable=SC2086 # 按空白拆 pm 的字段，不展开通配符。
+  for _field in $_line; do
+    case "$_field" in
+      uid:*)
+        [ -z "$_tile_uid" ] || exit 1
+        _tile_uid=${_field#uid:}
+        case "$_tile_uid" in ''|0*|*[!0-9]*) exit 1 ;; esac
+        [ "${#_tile_uid}" -le 5 ] || exit 1 ;;
+    esac
+  done
+  printf '%s\n' "$_tile_uid"
+) || _uid=
 if [ -z "$_uid" ]; then
   echo "installed=unknown"
   echo "done=1"
@@ -71,15 +85,22 @@ fi
 echo "magisk=$_pol"
 
 # ---- 在不在控制中心 ----
-_inqs=unknown
-if _qs=$(settings get secure sysui_qs_tiles 2>/dev/null); then
-  case "$_qs" in
-    *"custom($COMP)"*) _inqs=1 ;;
-    ''|Error*|Exception*|*SecurityException*) : ;;
-    *) _inqs=0 ;;
-  esac
-fi
-echo "inqs=$_inqs"
+# 和隐藏图标共用同一判据。只额外报告实际采用的来源和结果，不输出列表内容。
+_qs_report=$(
+  case "$0" in */*) _tile_helper=${0%/*}/tile-app.sh ;; *) _tile_helper=./tile-app.sh ;; esac
+  if [ -r "$_tile_helper" ]; then . "$_tile_helper"; fi
+  _tile_layout_source=unknown; _tile_layout_state=unknown; _tile_rc=0
+  if command -v tile_launcher_probe >/dev/null 2>&1; then
+    tile_launcher_probe || _tile_rc=$?
+  elif command -v tile_launcher_added >/dev/null 2>&1; then
+    tile_launcher_added || _tile_rc=$?
+  else
+    _tile_rc=2
+  fi
+  case "$_tile_rc" in 0) _inqs=1 ;; 1) _inqs=0 ;; *) _inqs=unknown ;; esac
+  printf 'inqs=%s\nqs_source=%s\nqs_state=%s\n' "$_inqs" "$_tile_layout_source" "$_tile_layout_state"
+) || _qs_report=$(printf 'inqs=unknown\nqs_source=unknown\nqs_state=unknown\n')
+printf '%s\n' "$_qs_report"
 
 # ---- 画的是什么 ----
 # 取 secondaryLabel 而不是 tile.state：后者会把多个故障压成同一个状态。

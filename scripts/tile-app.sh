@@ -68,18 +68,64 @@ TILE_LAUNCHER_DIR=/data/adb/magpie
 TILE_LAUNCHER_STATE=.tile_launcher_state
 TILE_LAUNCHER_LEGACY=run/.tile_launcher_hidden
 
-# 只接受当前用户设置内完整的自定义磁贴名。查询不可用与确认未添加分开。
-tile_launcher_added() {
-  _tile_qs=$(settings --user 0 get secure sysui_qs_tiles 2>/dev/null) || return 2
-  case "$_tile_qs" in
-    null) return 1 ;;  # AOSP: no setting saved.
-    ''|*[[:space:]]*) return 2 ;;  # Empty/error output isn't proof of absence.
-  esac
-  case ",$_tile_qs," in
-    *",custom($TILE_PKG/.MagpieTileService),"*|*",custom($TILE_PKG/$TILE_PKG.MagpieTileService),"*) return 0 ;;
-    *) return 1 ;;
+# 读 User 0 的已保存布局，只输出固定结论，不输出原始列表或命令诊断。
+# AOSP 会对每项去首尾空白；default 或缺值可能从系统资源加载默认布局。
+tile_launcher_key_state() (
+  # 在内存里分开两路：标准错误不能冒充列表；有诊断的部分输出也不能采信。
+  _tile_qs=$(
+    {
+      _tile_err=$(settings --user 0 get secure "$1" 2>&1 1>&3) || exit 2
+      [ -z "$_tile_err" ]
+    } 3>&1
+  ) || { printf '%s\n' read_error; exit 0; }
+  # Android 外部 printf 的单参数也有上限。
+  [ "${#_tile_qs}" -le 16384 ] || { printf '%s\n' invalid; exit 0; }
+  if [ "$_tile_qs" = null ]; then printf '%s\n' unset; exit 0; fi
+  printf '%s\n' "$_tile_qs" | LC_ALL=C awk -v pkg="$TILE_PKG" '
+    NR == 1 {
+      n = split($0, tiles, ",")
+      for (i = 1; i <= n; i++) {
+        t = tiles[i]
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", t)
+        if (t == "") continue
+        seen = 1
+        if (t == "custom(" pkg "/.MagpieTileService)" ||
+            t == "custom(" pkg "/" pkg ".MagpieTileService)") added = 1
+        else if (t == "default") uses_default = 1
+        else if (tolower(t) ~ /^(null|undefined|error|exception|securityexception|permissiondenial|denied)$/ ||
+                 (t !~ /^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/ &&
+                  t !~ /^custom\([A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+\)$/)) bad = 1
+      }
+    }
+    END {
+      if (NR != 1 || bad) print "invalid"
+      else if (!seen) print "empty"
+      else if (added) print "added"
+      else if (uses_default) print "default"
+      else print "absent"
+    }
+  ' 2>/dev/null
+)
+
+# ColorOS 的独立控制中心使用另一份布局：不能把普通面板的旧记录当成当前布局。
+# 优先读取厂商键；仅在明确没有保存这个键时回退标准键。读取失败或格式未知保留入口。
+# 隐藏、开机对账和自查共用结果。返回 0=已添加，1=未添加，2=未知。
+tile_launcher_probe() {
+  _tile_layout_source=oplus
+  _tile_layout_state=$(tile_launcher_key_state oplus_sysui_qs_tiles) || _tile_layout_state=unknown
+  if [ "$_tile_layout_state" = unset ]; then
+    _tile_layout_source=standard
+    _tile_layout_state=$(tile_launcher_key_state sysui_qs_tiles) || _tile_layout_state=unknown
+  fi
+  case "$_tile_layout_state" in
+    added) return 0 ;;
+    absent) return 1 ;;
+    unset|empty|default|read_error|invalid) return 2 ;;
+    *) _tile_layout_state=unknown; return 2 ;;
   esac
 }
+
+tile_launcher_added() ( tile_launcher_probe )
 
 # App 点击和开机对账用同一把锁；目录独立于 magpie_path。不改已有目录权限。
 # 在子 shell 调用，fd 随它关闭，不能覆盖调用者的启停锁或补装锁。
@@ -119,8 +165,9 @@ tile_set_launcher() (
   case "$1" in hidden|visible) ;; *) exit 1 ;; esac
   magpie_path_unlinked "$TILE_LAUNCHER_DIR" && mkdir -p "$TILE_LAUNCHER_DIR" && tile_launcher_lock || exit 1
   if [ "$1" = hidden ]; then
-    tile_launcher_added
-    case "$?" in 0) ;; 1) echo no_tile; exit 3 ;; *) exit 1 ;; esac
+    _tile_rc=0
+    tile_launcher_added || _tile_rc=$?
+    case "$_tile_rc" in 0) ;; 1) echo no_tile; exit 3 ;; *) echo tile_unknown; exit 4 ;; esac
   fi
   tile_launcher_publish "$1" || exit 1
   printf '%s\n' "$1"
@@ -141,8 +188,9 @@ tile_reconcile_launcher() (
   fi
   case "$_tile_mode" in
     hidden)
-      tile_launcher_added
-      case "$?" in 0) ;; 1) _tile_mode=visible ;; *) exit 0 ;; esac ;;
+      _tile_rc=0
+      tile_launcher_added || _tile_rc=$?
+      case "$_tile_rc" in 0) ;; 1) _tile_mode=visible ;; *) exit 0 ;; esac ;;
     visible) ;;
     *) exit 1 ;;
   esac

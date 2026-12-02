@@ -7,7 +7,7 @@ import android.os.UserManager;
 
 /** Only the Launcher alias changes. The quick-settings preferences Activity stays available. */
 final class LauncherIcon {
-    enum Outcome { APPLIED, ADD_TILE_FIRST, SAVED_NOT_APPLIED, UNCONFIRMED }
+    enum Outcome { APPLIED, ADD_TILE_FIRST, TILE_PLACEMENT_UNKNOWN, SAVED_NOT_APPLIED, UNCONFIRMED }
 
     private LauncherIcon() { }
 
@@ -41,8 +41,10 @@ final class LauncherIcon {
                     return;
                 }
                 String reply = result.trimmed();
-                if (!result.ok && "no_tile".equals(reply)) {
+                if (hidden && !result.ok && "no_tile".equals(reply)) {
                     callback.onResult(Outcome.ADD_TILE_FIRST);
+                } else if (hidden && !result.ok && "tile_unknown".equals(reply)) {
+                    callback.onResult(Outcome.TILE_PLACEMENT_UNKNOWN);
                 } else if (result.ok && (hidden ? "hidden" : "visible").equals(reply)) {
                     callback.onResult(apply(ctx, hidden) ? Outcome.APPLIED : Outcome.SAVED_NOT_APPLIED);
                 } else {
