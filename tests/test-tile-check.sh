@@ -148,6 +148,8 @@ expect uid 10330 "UID 字段兼容"
 expect vcode 88 "版本字段兼容"
 expect magisk 2 "Magisk 策略字段兼容"
 expect inqs 1 "磁贴位于控制中心"
+expect qs_source standard "确认厂商键未设置后报告标准列表为来源"
+expect qs_state added "布局摘要与实际放置判断一致"
 expect painted 运行中 "绘制标签字段兼容"
 expect alive 1 "仅统计存活且 UID 相符的进程"
 expect frozen 0 "确定可运行时才报告 frozen=0"
@@ -181,6 +183,7 @@ build; printf 'Error: denied\n' > "$FIX/qs"; run_check
 expect inqs unknown "settings 错误文本不能报告未加入"
 build; printf 'null\n' > "$FIX/qs"; run_check
 expect inqs unknown "null 可能回落到默认布局，不能报告未加入"
+expect qs_state unset "区分列表未设置和确实缺项"
 build; DUMP_RC=1; run_check
 expect painted unknown "dumpsys 失败保留未知"
 build; SQL_RC=1; run_check
@@ -209,8 +212,11 @@ expect inqs unknown "无正文的错误标签不能当成磁贴列表"
 
 echo "== ColorOS 独立控制中心布局"
 build; printf 'wifi,bt\n' > "$FIX/qs"
-printf 'wifi, custom(com.ruin.magpie.tile/.MagpieTileService), bt\n' > "$FIX/qs.oplus"; run_check
+printf 'wifi, custom(com.ruin.magpie.tile/.MagpieTileService), fixture_other_tile\n' > "$FIX/qs.oplus"; run_check
 expect inqs 1 "只有 Oplus 布局含目标时也能识别已添加"
+expect qs_source oplus "自查报告实际采用了 ColorOS 独立布局"
+expect qs_state added "只给出目标是否命中"
+if printf '%s\n' "$OUT" | grep -Fq fixture_other_tile; then bad "自查意外输出其他磁贴"; else ok "自查不回显其他磁贴"; fi
 [ ! -e "$FIX/standard-read" ] && ok "有独立布局时不读取旧列表" || bad "读取了旧列表"
 build; printf 'wifi,custom(com.ruin.magpie.tile/com.ruin.magpie.tile.MagpieTileService),bt\n' > "$FIX/qs.oplus"
 QS_RC=1; rm "$B/bin/magisk"; run_check
@@ -219,12 +225,22 @@ build; printf 'wifi,custom(com.ruin.magpie.tile/.MagpieTileServiceOther)\n' > "$
 expect inqs 0 "Oplus 近似项和旧列表里的目标都不能冒充已放置"
 build; printf 'default,wifi\n' > "$FIX/qs.oplus"; run_check
 expect inqs unknown "独立默认布局未知时不采信旧列表"
+expect qs_state default "区分默认布局与格式错误"
 build; printf '{"tiles":["custom(com.ruin.magpie.tile/.MagpieTileService)"]}\n' > "$FIX/qs.oplus"; run_check
 expect inqs unknown "不能在未知格式里仅凭子串判定已添加"
+expect qs_state invalid "区分无法解析与读取失败"
 build; : > "$FIX/qs.oplus"; run_check
 expect inqs unknown "空输出不同于成功读取的 null"
-build; printf 'Error: denied\n' > "$FIX/qs.oplus.err"; run_check
+expect qs_state empty "区分空列表与无保存记录"
+build; printf 'Error: fixture_sensitive_diagnostic\n' > "$FIX/qs.oplus.err"; run_check
 expect inqs unknown "厂商键有 stderr 时不回退到旧列表"
+expect qs_source oplus "读取失败也标记实际尝试的来源"
+expect qs_state read_error "只报告读取失败，不把诊断当数据"
+if printf '%s\n' "$OUT" | grep -Fq fixture_sensitive_diagnostic || grep -Fq fixture_sensitive_diagnostic "$B/check.err"; then
+  bad "自查意外输出命令诊断"
+else
+  ok "自查不回显原始命令诊断"
+fi
 build; OPLUS_QS_RC=1; run_check
 expect inqs unknown "厂商键查询失败时不回退到旧列表"
 build; run_check

@@ -290,6 +290,34 @@ public class SelfCheckTest {
         has("计数上界-已冻结", r, "磁贴进程被冻结");
     }
 
+    private static String layoutFixture(String inqs, String source, String state) {
+        return field("inqs", inqs)
+                .replace("done=1", "qs_source=" + source + "\nqs_state=" + state + "\ndone=1");
+    }
+
+    private static void layoutDiagnostics() {
+        not("旧模块不必提供布局诊断", run(HEALTHY), "磁贴布局（");
+        has("ColorOS 布局命中", run(layoutFixture("1", "oplus", "added")),
+                "磁贴布局（ColorOS 独立控制中心）：列表包含 Magpie");
+        has("标准布局确实缺项", run(layoutFixture("0", "standard", "absent")),
+                "磁贴布局（Android 标准列表）：列表不含 Magpie");
+        for (String[] row : new String[][] {
+                {"read_error", "读取失败"}, {"invalid", "格式无法核验"},
+                {"unset", "系统未保存列表"}, {"empty", "列表为空"}, {"default", "默认布局占位"}
+        }) {
+            String r = run(layoutFixture("unknown", "oplus", row[0]));
+            has("显示布局未知原因-" + row[0], r, row[1]);
+            not("布局未知不要求重新添加-" + row[0], r, "磁贴不在控制中心");
+        }
+        not("异常字段不回显来源", run(layoutFixture("1", "fixture_private_source", "added")),
+                "fixture_private_source");
+        not("异常字段不回显列表", run(layoutFixture("unknown", "oplus", "fixture_private_layout")),
+                "fixture_private_layout");
+        not("矛盾字段不生成布局摘要", run(layoutFixture("1", "oplus", "absent")), "磁贴布局（");
+        not("重复来源不生成布局摘要", run(layoutFixture("1", "oplus\nqs_source=standard", "added")),
+                "磁贴布局（");
+    }
+
     private static void fallbackProtocol() {
         String command = SelfCheck.command();
         has("旧模块fallback-完整标记", command, "echo mod=1; echo old=1; echo done=1;");
@@ -303,6 +331,7 @@ public class SelfCheckTest {
         baseline();
         executionAndCompletion();
         unknownFields();
+        layoutDiagnostics();
         invalidCounts();
         fallbackProtocol();
         System.out.println("\n" + scenarios + " 个自查输入场景，" + checks + " 条断言，"

@@ -160,6 +160,8 @@ final class SelfCheck {
         }
 
         String inqs = get("inqs");
+        String layout = layoutSummary(inqs, get("qs_source"), get("qs_state"));
+        if (layout != null) out.add(layout);
         if ("0".equals(inqs)) {
             out.add("! 磁贴不在控制中心");
             out.add("　在控制中心编辑里把 Magpie 拖出来");
@@ -209,6 +211,37 @@ final class SelfCheck {
             out.add("　" + freezerHint(get("freezer")));
         }
         return out;
+    }
+
+    /** Optional fields: render known summaries only, never echo an unrecognized value. */
+    private static String layoutSummary(String inqs, String source, String state) {
+        if (state == null) return null;
+        String label;
+        if ("oplus".equals(source)) {
+            label = "ColorOS 独立控制中心";
+        } else if ("standard".equals(source)) {
+            label = "Android 标准列表";
+        } else {
+            return null;
+        }
+        String reason;
+        if ("1".equals(inqs)) {
+            if (!"added".equals(state)) return null;
+            reason = "列表包含 Magpie";
+        } else if ("0".equals(inqs)) {
+            if (!"absent".equals(state)) return null;
+            reason = "列表不含 Magpie";
+        } else {
+            switch (state) {
+                case "unset": reason = "系统未保存列表"; break;
+                case "empty": reason = "列表为空，无法核验"; break;
+                case "default": reason = "仅有默认布局占位，无法核验"; break;
+                case "read_error": reason = "读取失败"; break;
+                case "invalid": reason = "格式无法核验"; break;
+                default: return null;
+            }
+        }
+        return "· 磁贴布局（" + label + "）：" + reason;
     }
 
     private static String freezerHint(String who) {

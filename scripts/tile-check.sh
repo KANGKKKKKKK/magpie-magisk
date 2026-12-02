@@ -85,19 +85,22 @@ fi
 echo "magisk=$_pol"
 
 # ---- 在不在控制中心 ----
-# 和隐藏图标共用同一判据；helper 缺失时保留未知，仍给出其余自查项。
-_inqs=$(
+# 和隐藏图标共用同一判据。只额外报告实际采用的来源和结果，不输出列表内容。
+_qs_report=$(
   case "$0" in */*) _tile_helper=${0%/*}/tile-app.sh ;; *) _tile_helper=./tile-app.sh ;; esac
   if [ -r "$_tile_helper" ]; then . "$_tile_helper"; fi
-  _tile_rc=0
-  if command -v tile_launcher_added >/dev/null 2>&1; then
+  _tile_layout_source=unknown; _tile_layout_state=unknown; _tile_rc=0
+  if command -v tile_launcher_probe >/dev/null 2>&1; then
+    tile_launcher_probe || _tile_rc=$?
+  elif command -v tile_launcher_added >/dev/null 2>&1; then
     tile_launcher_added || _tile_rc=$?
   else
     _tile_rc=2
   fi
-  case "$_tile_rc" in 0) echo 1 ;; 1) echo 0 ;; *) echo unknown ;; esac
-) || _inqs=unknown
-echo "inqs=$_inqs"
+  case "$_tile_rc" in 0) _inqs=1 ;; 1) _inqs=0 ;; *) _inqs=unknown ;; esac
+  printf 'inqs=%s\nqs_source=%s\nqs_state=%s\n' "$_inqs" "$_tile_layout_source" "$_tile_layout_state"
+) || _qs_report=$(printf 'inqs=unknown\nqs_source=unknown\nqs_state=unknown\n')
+printf '%s\n' "$_qs_report"
 
 # ---- 画的是什么 ----
 # 取 secondaryLabel 而不是 tile.state：后者会把多个故障压成同一个状态。
