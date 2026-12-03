@@ -561,7 +561,7 @@ run_item() {
 # Magisk 跑完 action.sh 不会自己关掉那个文本框，页面就停在那儿。
 # 主动按一次返回键把浮层关掉，就回到模块列表了。
 # 只在「确实是在模块管理器里跑」时才按：终端、adb、别的 App 里跑绝不动手。
-MGR_PKGS="com.topjohnwu.magisk me.weishu.kernelsu me.bmax.apatch com.dergoogler.mmrl com.fox2code.mmm com.rifsxd.ksunext com.sukisu.ultra"
+MGR_PKGS="com.topjohnwu.magisk me.weishu.kernelsu me.bmax.apatch com.dergoogler.mmrl com.fox2code.mmm com.rifsxd.ksunext com.sukisu.ultra com.sukisu.nova com.sukisu.nova.pr"
 
 is_mgr_pkg() {
   for _m in $MGR_PKGS; do

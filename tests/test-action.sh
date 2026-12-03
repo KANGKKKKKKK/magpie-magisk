@@ -299,6 +299,89 @@ out=$(TEST_AM_OUT='Error: Activity not started, unable to resolve Intent' run pa
 : > "$B/am-stdin.log"; out=$(run panel 2>&1)
 [ -s "$B/am-stdin.log" ] && ! grep -v '^/dev/null$' "$B/am-stdin.log" >/dev/null && ok "am 的 stdin 不继承管理器的管道" || bad "am stdin 未重定向：$(cat "$B/am-stdin.log")"
 
+echo
+echo "== 18 Nova 包名必须精确匹配，不能放行相似包名"
+build ready stopped
+for _pkg in com.sukisu.nova com.sukisu.nova.pr; do
+  out=$(PATH="$B:$PATH" sh -c "cd '$B'; MAGPIE_ACTION_LIB=1 . ./action.sh; is_mgr_pkg '$_pkg'" 2>&1)
+  if [ "$?" -eq 0 ]; then ok "识别 $_pkg"; else bad "未识别 $_pkg：$out"; fi
+done
+for _pkg in com.sukisu.nova.evil com.sukisu.nova.pr.evil evil.com.sukisu.nova com.sukisu.nova:remote; do
+  if PATH="$B:$PATH" sh -c "cd '$B'; MAGPIE_ACTION_LIB=1 . ./action.sh; is_mgr_pkg '$_pkg'"; then
+    bad "误将 $_pkg 识别为管理器"
+  else
+    ok "拒绝相似包名 $_pkg"
+  fi
+done
+
+# 跑真实 menu / fg_pkg / run_item，只替换音量、系统焦点和服务等外部依赖。
+# 从默认第 2 项按三次音量下，再按音量上，最后超时退出；不接触真实按键。
+run_start_menu() {
+  TEST_MENU_BASE="$B" TEST_FG_PKG="$1" MAGPIE_ACTION_NOTTY=1 PATH="$B:$PATH" sh -c '
+    cd "$TEST_MENU_BASE" || exit 1
+    unset MAGPIE_ACTION_TTY
+    MAGPIE_ACTION_LIB=1 . ./action.sh
+    save_vol() { :; }
+    restore_vol() { :; }
+    keys_available() { return 0; }
+    start_keys() { return 0; }
+    stop_keys() { :; }
+    dumpsys() { printf "  mCurrentFocus=Window{123456 u0 %s/.MainActivity}\n" "$TEST_FG_PKG"; }
+    _test_key_step=0
+    read_key() {
+      _test_key_step=$((_test_key_step + 1))
+      case "$_test_key_step" in
+        1|2|3) KEYLAST=down ;;
+        4) KEYLAST=up ;;
+        *) KEYLAST=timeout ;;
+      esac
+    }
+    menu
+  '
+}
+
+echo
+echo "== 19 真实菜单：Nova 执行启动，离开管理器仍拦截"
+for _pkg in com.sukisu.nova com.sukisu.nova.pr com.sukisu.ultra com.topjohnwu.magisk; do
+  build ready stopped
+  out=$(run_start_menu "$_pkg" 2>&1); rc=$?
+  n=$(wc -l < "$B/calls.log" | tr -d ' ')
+  if [ "$rc" -eq 0 ] && [ "$n" -eq 1 ] && grep -qx 'STUB service start' "$B/calls.log" && ! has "$out" '管理器已不在前台'; then
+    ok "$_pkg 菜单仅执行一次启动"
+  else
+    bad "$_pkg 菜单未正确执行启动：$rc $out"
+  fi
+done
+for _pkg in com.android.chrome com.sukisu.nova.evil; do
+  build ready stopped
+  out=$(run_start_menu "$_pkg" 2>&1); rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '管理器已不在前台'; then
+    ok "$_pkg 在前台时不执行任何服务动作"
+  else
+    bad "$_pkg 未被前台保护拦截：$rc $out"
+  fi
+done
+
+echo
+echo "== 20 Nova 菜单收尾：前台是 Nova 时只按一次返回键"
+for _pkg in com.sukisu.nova com.sukisu.nova.pr; do
+  build ready running
+  out=$(TEST_FG_PKG="$_pkg" MAGPIE_ACTION_NOTTY=1 PATH="$B:$PATH" sh -c "
+    cd '$B' || exit 1
+    unset MAGPIE_ACTION_TTY
+    MAGPIE_ACTION_LIB=1 . ./action.sh
+    inside_manager() { return 1; }
+    fg_pkg() { printf '%s\\n' \"\$TEST_FG_PKG\"; }
+    close_console
+  " 2>&1); rc=$?
+  n=$(wc -l < "$B/input.log" | tr -d ' ')
+  if [ "$rc" -eq 0 ] && [ "$n" -eq 1 ] && grep -qx 'keyevent 4' "$B/input.log"; then
+    ok "$_pkg 前台收尾只按一次返回键"
+  else
+    bad "$_pkg 前台收尾异常：$rc $out"
+  fi
+done
+
 rm -rf "$B"
 echo
 echo "结果： PASS $PASS ， FAIL $FAIL"
