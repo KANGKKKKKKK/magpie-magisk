@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="#安装前确认"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root 管理器：Magisk、KernelSU、APatch；验证范围见安装前确认"></a>
+  <a href="#首次安装"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root 管理器：Magisk、KernelSU、APatch"></a>
 </p>
 
 <p align="center">
-  <a href="#安装前确认"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="运行平台：Android arm64，需要 Root"></a>
+  <a href="#首次安装"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="运行平台：Android arm64，需要 Root"></a>
   <a href="https://github.com/yetone/magpie"><img src="https://img.shields.io/badge/Powered_by-Magpie-8B5CF6?style=for-the-badge" alt="基于 Magpie 网关"></a>
 </p>
 
@@ -53,20 +53,6 @@
 - **不用一直开着终端。** 网关随手机启动，意外退出时由模块重启。通过模块手动停止后，本次开机期间不会再自动启动。
 - **默认仅限本机。** API 和管理面板都只监听本机回环地址。切到局域网模式后，其他设备可以接入 API，管理面板仍只在手机上开放。
 - **DNS 与证书。** 模块为网关的 Go 网络请求提供 DNS 配置，并用 Android 已有的系统根证书生成 CA 证书包。它不会安装新的根证书，也不运行 DNS 服务器。
-
-## 安装前确认
-
-需要一台已取得 root 权限的 **arm64 Android 手机**和支持模块的 root 管理器。刷入前先备份，并了解手机无法启动时如何禁用模块。ZIP 内含服务脚本、状态页和可选的控制中心磁贴，**不含网关本体、模型、账号或 API 额度**。
-
-| 项目 | 要求与验证范围 |
-| --- | --- |
-| 手机与管理器 | 真机检查环境为 **Android 14 / HyperOS 2.0、arm64、Magisk 31.1**。脚本也适配 KernelSU 和 APatch，但这两种环境均未做完整的真机验证。安装器不提供 arm32 或 x86 版本。 |
-| 管理器操作 | Magisk 从 [v28.0](https://github.com/topjohnwu/Magisk/releases/tag/v28.0) 起支持模块的 `action.sh`，对应模块页的「执行」按钮。没有按钮时，可用下文的终端命令。安装本体和启停服务都需要 `flock`，可由系统或管理器自带的 BusyBox 提供。 |
-| 可选磁贴 | [磁贴 APK](tile-app/AndroidManifest.xml) 要求 Android 10（API 29）及以上。**这个下限只针对磁贴**，不能据此判断网关支持哪些系统。不装磁贴也能使用网关。 |
-
-已在上述真机环境用 v1.4.1 的配套测试包验证从 v1.4.0 升级、重启激活，以及解锁状态下通过磁贴停止、启动并恢复本机 API。
-
-另有局部磁贴验收：ColorOS 17 / KernelSU 已验证隐藏桌面图标、隐藏后长按磁贴进入设置，以及运行状态与磁贴显示一致；Redmi K50（Android 14 / HyperOS 2 / Magisk）已验证 v1.4.3 的原签名磁贴 App 覆盖更新、保留磁贴顺序和图标隐藏设置，并确认控制中心显示效果，未刷入模块或重启网关。局部验收不等于全流程验证；KernelSU / APatch 仍未做完整真机验证，Android 10、锁屏启停和卸载也尚未覆盖。
 
 ## 首次安装
 
