@@ -1,12 +1,54 @@
-# <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="40" height="40" alt="Magpie tile icon"> Magpie for Android
+<p align="center">
+  <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="144" height="144" alt="Magpie tile icon">
+</p>
 
-**English** · [简体中文](README.md)
+<h1 align="center">Magpie for Android</h1>
 
-[![Release](https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=flat-square&label=release)](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=flat-square)](LICENSE) [![Android arm64](https://img.shields.io/badge/platform-Android%20%7C%20arm64-3DDC84?style=flat-square)](#before-you-install) [![Root module](https://img.shields.io/badge/type-Root%20module-6C5CE7?style=flat-square)](#before-you-install)
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
+
+<p align="center">
+  <strong>Turn your Android phone into a pocket AI gateway.</strong><br>
+  Connect multiple AI providers through one API, on your phone or over your LAN.
+</p>
+
+<p align="center">Start at boot · Crash recovery · Quick Settings tile · Web management panel</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest"><img src="https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=for-the-badge&amp;label=Release&amp;color=F97316" alt="Latest module release"></a>
+  <a href="docs/operations.en.md"><img src="https://img.shields.io/badge/Docs-User%20guide-0284C7?style=for-the-badge" alt="Documentation: user guide"></a>
+</p>
+
+<p align="center">
+  <a href="#before-you-install"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root managers: Magisk, KernelSU and APatch; see Before you install for test coverage"></a>
+</p>
+
+<p align="center">
+  <a href="#before-you-install"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Platform: Android arm64; root required"></a>
+  <a href="https://github.com/yetone/magpie"><img src="https://img.shields.io/badge/Powered_by-Magpie-8B5CF6?style=for-the-badge" alt="Powered by the Magpie gateway"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="Main branch CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=for-the-badge" alt="Module license"></a>
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/stargazers"><img src="https://img.shields.io/github/stars/KANGKKKKKKK/magpie-magisk?style=for-the-badge&amp;label=Stars&amp;color=EAB308" alt="GitHub stars"></a>
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases"><img src="https://img.shields.io/github/downloads/KANGKKKKKKK/magpie-magisk/total?style=for-the-badge&amp;label=Downloads&amp;color=2563EB" alt="Total release asset downloads, not user count"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest"><strong>Download module</strong></a> ·
+  <a href="#magpie-screenshots">Screenshots</a> ·
+  <a href="#first-install">First install</a> ·
+  <a href="#connect-a-client">Connect a client</a> ·
+  <a href="#troubleshooting">Troubleshooting</a> ·
+  <a href="docs/operations.en.md">Operations guide</a> ·
+  <a href="CHANGELOG.md">Changelog (中文)</a>
+</p>
+
+---
+
+## Overview
 
 [Magpie](https://github.com/yetone/magpie) gives chat apps one API for multiple AI providers. This root module runs Magpie on your Android phone. Configure your providers once, then connect from the phone or share the API with a tablet or computer on your network.
-
-**[Download the module](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [First install](#first-install) · [Connect a client](#connect-a-client) · [Screenshots](#magpie-screenshots) · [Troubleshooting](#troubleshooting) · [Operations guide](docs/operations.en.md)
 
 - **Runs without an open terminal.** The module starts Magpie at boot and restarts it after a crash. If you stop it through the module, it stays off until you start it again or reboot.
 - **Local by default.** The API and management panel listen only on the phone's loopback address. LAN mode shares the API but keeps the panel on the phone.

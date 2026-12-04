@@ -1,12 +1,54 @@
-# <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="40" height="40" alt="Magpie 磁贴图标"> Magpie 网关 · Android
+<p align="center">
+  <img src="tile-app/res/mipmap-xxxhdpi/ic_launcher.png" width="144" height="144" alt="Magpie 磁贴图标">
+</p>
 
-**简体中文** · [English](README_EN.md)
+<h1 align="center">Magpie 网关 · Android</h1>
 
-[![Release](https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=flat-square&label=release)](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=flat-square)](LICENSE) [![Android arm64](https://img.shields.io/badge/platform-Android%20%7C%20arm64-3DDC84?style=flat-square)](#安装前确认) [![Root module](https://img.shields.io/badge/type-Root%20module-6C5CE7?style=flat-square)](#安装前确认)
+<p align="center"><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>
+
+<p align="center">
+  <strong>把 Android 手机变成随身 AI 网关。</strong><br>
+  连接多家 AI 供应商，供本机与局域网设备统一接入。
+</p>
+
+<p align="center">开机自启 · 崩溃恢复 · 控制中心磁贴 · Web 管理面板</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest"><img src="https://img.shields.io/github/v/release/KANGKKKKKKK/magpie-magisk?style=for-the-badge&amp;label=Release&amp;color=F97316" alt="最新模块版本"></a>
+  <a href="docs/operations.md"><img src="https://img.shields.io/badge/%E6%96%87%E6%A1%A3-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97-0284C7?style=for-the-badge" alt="文档：使用指南"></a>
+</p>
+
+<p align="center">
+  <a href="#安装前确认"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root 管理器：Magisk、KernelSU、APatch；验证范围见安装前确认"></a>
+</p>
+
+<p align="center">
+  <a href="#安装前确认"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="运行平台：Android arm64，需要 Root"></a>
+  <a href="https://github.com/yetone/magpie"><img src="https://img.shields.io/badge/Powered_by-Magpie-8B5CF6?style=for-the-badge" alt="基于 Magpie 网关"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KANGKKKKKKK/magpie-magisk/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI" alt="主分支 CI 状态"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/KANGKKKKKKK/magpie-magisk?style=for-the-badge" alt="模块许可证"></a>
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/stargazers"><img src="https://img.shields.io/github/stars/KANGKKKKKKK/magpie-magisk?style=for-the-badge&amp;label=Stars&amp;color=EAB308" alt="GitHub Star 数"></a>
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases"><img src="https://img.shields.io/github/downloads/KANGKKKKKKK/magpie-magisk/total?style=for-the-badge&amp;label=Downloads&amp;color=2563EB" alt="发行附件累计下载次数，非用户数"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest"><strong>下载模块</strong></a> ·
+  <a href="#magpie-界面展示">界面展示</a> ·
+  <a href="#首次安装">首次安装</a> ·
+  <a href="#接入客户端">接入客户端</a> ·
+  <a href="#自检与排障">自检与排障</a> ·
+  <a href="docs/operations.md">进阶手册</a> ·
+  <a href="CHANGELOG.md">更新记录</a>
+</p>
+
+---
+
+## 项目简介
 
 [Magpie](https://github.com/yetone/magpie) 让聊天客户端用同一个 API 访问不同的 AI 供应商。这个 root 模块让网关常驻 Android 手机。配好供应商后，可以从本机接入，也可以把 API 共享给局域网内的平板或电脑。
-
-**[下载模块](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)** · [首次安装](#首次安装) · [接入客户端](#接入客户端) · [界面展示](#magpie-界面展示) · [自检与排障](#自检与排障) · [进阶手册](docs/operations.md)
 
 - **不用一直开着终端。** 网关随手机启动，意外退出时由模块重启。通过模块手动停止后，本次开机期间不会再自动启动。
 - **默认仅限本机。** API 和管理面板都只监听本机回环地址。切到局域网模式后，其他设备可以接入 API，管理面板仍只在手机上开放。
