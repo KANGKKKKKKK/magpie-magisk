@@ -8,7 +8,7 @@
 2. 建立三个 GitHub Actions Environment：`magpie-signing`、`magpie-publish`、`magpie-update-channel`。分别设置所需审批、限制适用 ref（签名仅发布 tag，其余允许发布 tag 与 `main`）、关闭 self-review 和管理员 bypass（以仓库方案支持的设置为准）。限制未审批的 workflow 不可接触部署环境，并检查仓库允许的 Actions 和 runner。不要给构建 job 增加 secrets 或写权限。
 3. 三个 Environment 都配置变量 `MAGPIE_RELEASE_POLICY_SHA`，指向 **已审核、已在受保护 `main` 上的完整 40 位提交 SHA**，其中有本 `release.yml` 和对应 `scripts/ci`。工作流在特权 runner 上检出这份策略，不检出候选代码供执行；候选发布树只按 Commit SHA 读 Git blobs。策略有调整时，先审核、合入 `main`，再由管理员更新策略 SHA。触发的工作流与已批准策略版本不一致时失败关闭。
 4. 将**现有**正式签名密钥的 `MAGPIE_KEYSTORE_B64` 和 `MAGPIE_KS_PASS` 仅存放于 `magpie-signing`。确认迁移后移除同名仓库级/组织级 secrets；不要新生成一把替换已发布 APK 的 key。可信证书的公开 SHA-256 保留在 `scripts/ci/tile-cert-sha256.txt`。两个发布环境都不持有 APK 私钥。另在 `magpie-publish` 配置 `MAGPIE_RELEASE_SETTINGS_TOKEN`：只允许本仓库 `Administration: read` 的细粒度凭据（短有效期），只用来查询 [不可变发布设置](https://docs.github.com/en/rest/repos/repos#check-if-immutable-releases-are-enabled-for-a-repository)。不要复用有仓库写权或组织管理权限的令牌。构建、签名、只读恢复和更新 PR job 不接收它。
-5. 启用 **Immutable releases**（创建新发布前启用；不会让历史发布自动变为不可变），并把 Actions artifact 的仓库保留上限设为至少 35 天，允许每段交接覆盖各自的审批窗口；并确认本仓库允许 GitHub Actions 提交更新通道 PR。更新 job 不直接推 `main`，即便要求额外审批也不要绕过。若不能让 bot 提 PR，可留空工作流的同步选项并用常规审核流程手动提出同样的更新。
+5. 启用 **Immutable releases**（创建新发布前启用；不会让历史发布自动变为不可变），并把 Actions artifact 的仓库保留上限设为至少 35 天，允许每段交接覆盖各自的审批窗口；并确认本仓库允许 GitHub Actions 提交更新通道 PR。更新 job 不直接推 `main`，即便要求额外审批也不要绕过。若不能让 bot 提 PR，手动运行 `build` 或 `finalize` 时显式设 `sync_update_json=false`（默认是 `true`），公开验真后再按常规审核流程手动提更新 PR。正式 tag push 和正式版 `recover` 不受此开关控制。
 
 仓库内的权限和职责是：只读规划/无钥构建 → 独立签名（无 `contents: write`、无 OIDC）→ 独立验真发布（无 APK 私钥）→ 可选的更新通道 PR。手动草稿定稿不拿 OIDC/证明写权；公开恢复只拿读取权限。前两次 artifact 交接固定当前 run、attempt、目标 SHA、artifact ID 和摘要，严格校验文件名和内容上限，不在特权 runner 执行候选脚本或 artifact。若重跑正式构建，选择 **Re-run all jobs**，不会捡旧 attempt 的同名产物。
 

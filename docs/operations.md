@@ -13,14 +13,20 @@ su -c 'magpie --version'
 ```
 
 - `action.sh status` 把地址的**配置值**和**实际监听**分开显示；`gateway` 只查配置。`lan` 只开放 API，`local` 把 API 和面板都切回回环。服务停止时只保存配置，运行时则按需重启并核验两个监听。
-- 自动化请指定 `start`、`stop` 或 `restart`，不用模拟按键；检查退出码。若要判断服务是否运行，读 `magpie.service status` 输出的 `running (PID …)` 或 `stopped`，不能只看退出码。
+- 自动化请指定 `start`、`stop` 或 `restart`，不用模拟按键；检查退出码。若要判断服务是否运行，读 `magpie.service status` 的输出，不能只看退出码：`running (PID …)` 表示运行中，`stopped` 表示已停止；`unknown`（退出码 4）表示无法核验，不等于已停止。
 - 不带参数的 `action.sh` 等同于管理器的「执行」。本体可用时，音量下换项、音量上执行，60 秒不按键只退出。若根本读不到按键事件，则退回一键启停：运行中会停止，停止时会启动并尝试打开面板。
 - `action.sh panel` 用外部浏览器打开面板；`magpie.service panel-url` 只输出经核验、不含密码的回环地址。没有输出时先查监听，不要在猜测的地址输入密码。
 - `/system/bin/magpie` 调用上游 CLI，补上 `HOME`、`MAGPIE_HOME`、配置的 `MAGPIE_ADDR` 以及可用的 CA 包和 Android Bun。遇到同名命令冲突，直接调用 `/data/adb/modules/magpie/scripts/magpie-cli.sh`，不要覆盖其他工具。
 
 要让服务保持停止，请用 `stop` 而不是杀进程。`run/.user_stopped` 记录本次开机的停止意图；看门狗会拉起意外退出的服务，但尊重这个标记。正常情况下下次开机会再启动；旧标记无开机 ID 或 ID 不可读时会保守地保持停止，显式 `start` 即可解除。
 
-**磁贴和旧管理器。** 磁贴查询超时只表示状态未知，不等于 root 操作已被取消；先查服务状态，不要重复点按。使用自定义数据路径时，隐藏桌面图标的标记仍在 `/data/adb/magpie/run/.tile_launcher_hidden`。刷入时已明确选装但未装成的磁贴，会在开机后独立尝试；失败后分别再等 30 秒、120 秒，最多三次，不阻塞网关。[旧版 ZIP 安装入口](../META-INF/com/google/android/update-binary) 提示需要 Magisk 20.4+，这和「执行」按钮的版本要求不同，也不表示其间各版本都做过真机验证。
+**磁贴和旧管理器。** 磁贴查询超时只表示状态未知，不等于 root 操作已被取消；先查服务状态，不要重复点按。桌面图标偏好固定保存在 `/data/adb/magpie/.tile_launcher_state`，不随自定义网关目录变化；旧标记只在新记录不存在时使用。见[隐藏桌面图标](../tile-app/README.md#隐藏桌面图标)。刷入时已明确选装但未装成的磁贴，会在开机后独立尝试；失败后分别再等 30 秒、120 秒，最多三次，不阻塞网关。[旧版 ZIP 安装入口](../META-INF/com/google/android/update-binary) 提示需要 Magisk 20.4+，这和「执行」按钮的版本要求不同，也不表示其间各版本都做过真机验证。
+
+## 校验模块 ZIP
+
+在 [releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases) 打开与待刷 ZIP **同一 tag** 的发布条目，下载对应的 `magpie-v*.zip`、`SHA256SUMS` 和 `provenance.sigstore.json`。刷入前，在下载目录运行 `sha256sum -c SHA256SUMS`，再按该版本发布说明中的 `gh attestation verify` 命令核验 ZIP 的 tag、提交和签名工作流。
+
+磁贴 APK 的签名不覆盖 ZIP 中的 root 脚本；不要假定管理器会代验整包。详见[发布策略：用户侧验真](release-policy.md#用户侧验真)。
 
 ## 安装或回退网关本体
 
@@ -40,8 +46,6 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 **本体的信任来源。** 安装器从[上游清单](https://usemagpie.ai/api/latest) 取 `magpie-cli-android-arm64`，先试清单里的厂商下载地址，再试 GitHub。优先用可信的 `curl`；没有时由 `app_process` 运行模块内磁贴 APK 里的 Java 下载器，使用系统 CA，不必安装磁贴 App。两条路径都校验证书，下载及跳转只接受 HTTPS，不退回 BusyBox wget。
 
 文件大小和 SHA-256 必须与清单一致；还会实际运行候选的 `--version`，退出成功且版本相符才原子替换。预检失败不动旧本体，可能留下 `bin/magpie.rejected`。正式路径复检或写 `install-info.txt` 失败会尝试恢复替换前的文件和记录。反复校验不符就停下核对来源，不要跳过校验。摘要和版本来自同一 HTTPS 清单，**不是独立的上游 GPG 签名验证**。
-
-**模块 ZIP 另行验真。** 从[模块 Releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases) 下载同版 ZIP、`SHA256SUMS` 和 `provenance.sigstore.json`。刷入前先用 `sha256sum -c SHA256SUMS` 核对，再用该版发布说明的 `gh attestation verify` 命令核验 ZIP 的 tag、提交和签名工作流。APK 签名只覆盖磁贴，不覆盖 ZIP 中的 root 脚本；不要假定管理器会代验整包。见[发布策略](release-policy.md)。
 
 ## 在更新或移除模块前保留数据
 
@@ -142,7 +146,7 @@ su -c 'tail -n 40 /data/adb/magpie/run/watchdog.log'
 `doctor.sh` 做十项只读检查，不改配置、不调模型。`[3/10]` 只在能核验网关回环监听且有 curl 时做无凭据的 HTTP 探测。`magpie.log` 看启动与请求错误，`watchdog.log` 看开机、拉起和退避；后者不会每轮都写。日志超过 5 MiB 轮转为 `.1`，各保留一份。
 
 - **手机正常，另一台设备连不上：** `[2/10]` 看端口归属，`[7/10]` 比对 API 和面板的实际监听。`unknown` 不等于已收回回环，非回环也不证明远端可达。核对手机当前 IP、端口、热点隔离和防火墙；不要把 `0.0.0.0` 或另一台设备自己的回环填成目标。
-- **面板打不开：** `[4/10]` 只确认密码文件是否存在，不发送密码。优先用 `panel-url`；无法确认监听属于 Magpie（例如受 SELinux 限制）时，不要在那个页面登录。
+- **面板打不开：** `[4/10]` 核验回环监听和能否交给浏览器，只检查密码文件是否存在，不读取或发送密码，也不打开浏览器。优先用 `panel-url`；无法确认监听属于 Magpie（例如受 SELinux 限制）时，不要在那个页面登录。
 - **有 HTTP 响应却不能对话：** 401 核对网关 key 是否启用且完整；404 看实际请求路径；模型错误核对目录 ID 和 key 的权限。有目录却无回复，再查供应商登录、额度、模型能力和本体的请求日志。
 - **原生通道报 `[::1]:53` 连接被拒：** 先看 `[8/10]` 从实际 `/etc/resolv.conf` 读出的名字服务器；若不符合预期，再手动与持久目录中的 `run/resolv.conf` 对照。模块用 `system/etc/resolv.conf` 提供 DNS，不启动本地 53 端口服务。安装或更新模块后要重启手机挂载覆盖；之后修改 DNS，重启服务仍见旧值时再重启手机。
 - **HTTPS 证书出错：** `[6/10]` 看 `data/certs/ca-bundle.crt`。服务启动或调用 CLI 时会检查 Android 系统及 Conscrypt APEX 证书目录的指纹，缺包或指纹改变就重建。重建失败会保留旧包；检查系统证书、设备时间和日志，不要关闭 TLS 校验。
