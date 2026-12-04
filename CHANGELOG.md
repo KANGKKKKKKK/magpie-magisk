@@ -252,7 +252,7 @@ App 侧同时修掉三处「会把已知状态丢掉」的地方，使症状不�
 | 位置 | 问题 | 做什么 |
 | --- | --- | --- |
 | `lib.sh` `magpie_path_cleanable()` | 白名单是**枚举危险路径**：`/data/adb/magisk`、`/data/adb/magisk.db`、`/data/adb/service.d`、`/data/misc/wifi`、`/data/user/0/*` 都不在清单里，配置写错一个词就 `rm -rf` | 改成**默认拒绝**，只放行 `/data/adb/magpie` 与 `/data/adb/modules/magpie` |
-| `tile-app.sh` `tile_reconcile_launcher()` | 旧记录把 `pm dump` 的 `disabledComponents` 边界写成以**空行**结束（该边界描述不准确，见本文件「未发布」更正）；段内写的是 `com.ruin.magpie.tile.Launcher`，不是 `包名/.Launcher` —— grep 永远不匹配，每次开机白跑一次 `pm disable` | 当时改为匹配完整类名；当前对账按包、User 0 与缩进小节上下文识别，不要求空行作为段尾 |
+| `tile-app.sh` `tile_reconcile_launcher()` | 旧记录把 `pm dump` 的 `disabledComponents` 边界写成以**空行**结束（该边界描述不准确，见[磁贴桌面入口对账](#磁贴桌面入口对账)中的更正）；段内写的是 `com.ruin.magpie.tile.Launcher`，不是 `包名/.Launcher` —— grep 永远不匹配，每次开机白跑一次 `pm disable` | 当时改为匹配完整类名；当前对账按包、User 0 与缩进小节上下文识别，不要求空行作为段尾 |
 | `LauncherIcon.reconcile()` | `!want && systemHidden` 这一支（用户在系统设置里停用）只改 prefs、没写标记文件，系统重置后开机找不到标记就不补隐藏 | 补 `writeFlag(true)` |
 | `LauncherIcon.writeFlag()` | 写入失败被静默吞掉 | 失败时 `Log.w` 留痕 |
 | `Shell.java` | 两段重复 javadoc | 合并成一段 |
@@ -265,7 +265,7 @@ App 侧同时修掉三处「会把已知状态丢掉」的地方，使症状不�
 
 ### 验证
 
-- 真机核对 `pm dump` 真实格式并确认组件名是完整类名。旧记录称段落以空行结束，此边界描述现已更正：空集合时不打印标题，非空列表段尾也不保证有空行（见「未发布」说明）。
+- 真机核对 `pm dump` 真实格式并确认组件名是完整类名。旧记录称段落以空行结束，此边界描述现已更正：空集合时不打印标题，非空列表段尾也不保证有空行（见[磁贴桌面入口对账](#磁贴桌面入口对账)）。
 - 真机确认 `/data/adb/magpie/run` 实际是 `0777`；文档此前写「run 是 0700」是错的，
   真正的屏障是父目录 `/data/adb` 的 `0700` —— 两处文档已更正
 - `test-lib.sh` 新增 15 条：`magisk` / `ksu` / `ap` / `magisk.db` / `service.d` /

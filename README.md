@@ -56,7 +56,7 @@
 
 ## 首次安装
 
-1. **刷入模块并重启。** 在[发行页 → Assets](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) 下载带版本号的 `magpie-v*.zip`，**不要选** `Source code (zip)`。[校验模块包](docs/operations.md#安装或回退网关本体)后，到管理器的「模块 → 从本地安装」直接选 ZIP，不用解压。如需磁贴，在刷入提示出现时按音量上。重启后模块和 DNS 配置才会生效；刷入时不会下载网关本体。
+1. **刷入模块并重启。** 从 [releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) 下载带版本号的 `magpie-v*.zip`，**不要选** `Source code (zip)`。[校验模块包](docs/operations.md#校验模块-zip)后，到管理器的「模块 → 从本地安装」直接选 ZIP，不用解压。如需磁贴，在刷入提示出现时按音量上。重启后模块和 DNS 配置才会生效；刷入时不会下载网关本体。
 2. **安装网关本体。** 已有可用本体可跳过。否则，点「执行」查看版本、来源和下载大小，在 **10 分钟**内再点一次确认。安装器会重新读取清单，核对文件大小和 SHA-256，再运行新文件检查版本，通过后才安装。
 3. **启动服务，打开面板。** 本体就绪后再点「执行」进入菜单。按**音量下**切换到下一项，按**音量上**执行。若服务已停止，先选 **5 · 启动**；服务运行后再选 **6 · 打开面板**。菜单读不到音量键时，请用下文的终端命令。
 4. **添加供应商。** 在 Magpie 管理面板中登录供应商账号或填写其 API 凭据，再启用一个聊天模型。已经配好就可以[接入客户端](#接入客户端)。
@@ -119,7 +119,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 ## Magpie 界面展示
 
-这六张图来自同一套 Magpie 配置。**点图可看原尺寸截图。** 图中的供应商、服务器数量和统计数据都是示例，版本也不一定是最新的。
+截图仅供界面参考，版本、设置和统计数据以实际为准。**点图可看原尺寸截图。**
 
 ### 常规设置
 
@@ -127,16 +127,16 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 *「网关模式」决定面板显示哪些页面，不控制局域网访问。*
 
-### 本地脱敏 · 浅色与深色
+### 本地脱敏
 
 <p align="center">
 <a href="docs/screenshots/privacy-light.jpg"><img src="docs/screenshots/previews/privacy-light.webp" width="300" alt="浅色脱敏面板：客户端经过 Magpie 连接供应商的流向图，以及逐条请求的脱敏记录"></a>
-<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="深色脱敏面板：脱敏统计、请求流向和分类筛选，展示与浅色模式相同的布局"></a>
+<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="深色脱敏面板：脱敏统计、请求流向和分类筛选"></a>
 </p>
 
 *开启[本地脱敏](https://usemagpie.ai/docs/zh/masking)后，可查看请求去向和规则命中记录。未命中的正文、图片和文件数据仍会发给供应商。*
 
-### MCP 路由与资源库 · 浅色与深色
+### MCP 路由与资源库
 
 <p align="center">
 <a href="docs/screenshots/mcp-light.jpg"><img src="docs/screenshots/previews/mcp-light.webp" width="300" alt="浅色 MCP 资源库：MCP 路由地址、按需加载工具和代码模式，以及已配置的服务器列表"></a>
@@ -147,7 +147,10 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 ### 关于与更新
 
-<p align="center"><a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie 关于页：本体版本、自动更新、更新渠道、下载源与更新源设置"></a></p>
+<p align="center">
+<a href="docs/screenshots/about-light.jpg"><img src="docs/screenshots/previews/about-light.webp" width="300" alt="Magpie 关于页：版本、检查间隔、更新渠道、自动下载与重启设置"></a>
+<a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie 关于页：本体版本、自动更新、更新渠道、下载源与更新源设置"></a>
+</p>
 
 *这里的更新渠道只针对 Magpie 网关本体，Android 模块单独通过 root 管理器更新。*
 

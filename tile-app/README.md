@@ -2,8 +2,8 @@
 
 把 Magpie 的启动/停止放进下拉控制中心。
 
-它不是 magpie 本体，也不代理任何流量——只做一件事：通过 root 调用
-`/data/adb/modules/magpie/scripts/magpie.service toggle-if-verified <running|stopped>`。
+它不是 Magpie 网关本体，不代理流量。磁贴通过 root 调用
+`/data/adb/modules/magpie/scripts/magpie.service toggle-if-verified <running|stopped>` 来启停网关；设置页可授权、查状态、打开面板和管理桌面图标。
 
 ## 为什么需要一个 App
 
@@ -17,9 +17,9 @@ App 声明，模块只能往系统里放文件。所以磁贴只能做成一个�
 | --- | --- |
 | 磁贴点击 → 启动或停止 magpie 服务 | 不含 magpie 二进制 |
 | 显示当前状态（运行中 / 已停止 / 未知 / 失败） | 不代理、不转发流量 |
-| 首次打开时请求 root 授权 | 不做任何配置（配置都在 `magpie.config`） |
-| 「打开面板」跳转到 Web UI | 不联网 |
-| 「检查磁贴状态」自查 | 不常驻后台、不监听任何事件 |
+| 首次打开时请求 root 授权 | 不改网关配置（`magpie.config`） |
+| 「打开面板」交给浏览器 | 磁贴 App 不直接联网 |
+| 「检查磁贴状态」自查 | 不常驻后台 |
 | 可隐藏桌面图标（只留磁贴） | 不做电池优化相关的任何事 |
 
 ## 兼作安装器的 HTTPS 下载器
@@ -28,9 +28,11 @@ APK 里还有一个与磁贴无关的 `Fetch` 类：设备上没有 curl 时，�
 `scripts/install.sh` 用 `CLASSPATH=magpie-tile.apk app_process / com.ruin.magpie.tile.Fetch …`
 直接运行它来下载本体。这走的是系统自带的 HttpsURLConnection（Conscrypt + 系统 CA），
 默认校验证书与主机名；只允许 HTTPS、跳转同样必须是 HTTPS（最多 5 次）、有大小与时间上限。
-它只用 `java.*`，不需要安装 App、不需要任何权限；单测见 `tests/jvm/FetchTest.java`。
+它只用 `java.*`，无需安装磁贴 App 或给它授权；单测见 `tests/jvm/FetchTest.java`。
 
 ## 安装方式
+
+磁贴 APK 的最低版本是 Android 10（API 29）；这不是网关本体的兼容性声明。
 
 **推荐**：刷模块时选装。`customize.sh` 会用音量键问一次：
 
@@ -38,7 +40,7 @@ APK 里还有一个与磁贴无关的 `Fetch` 类：设备上没有 curl 时，�
   可选的配套 App
 - Magpie 磁贴：把「启动/停止」放进下拉控制中心
   ...
-  音量键上 = 安装，音量键下 = 跳过（15 秒不按则跳过）
+  音量键上 = 安装，音量键下 = 跳过（15 秒不按则保留原选择）
 ```
 
 明确跳过会撤销旧补装标记，超时则不新增请求。选了安装但 `pm` 当场失败时才记录意图；开机后独立尝试，失败再分别等待 30 秒、120 秒重试，不阻塞网关。不会主动降级现有 App。
@@ -47,15 +49,14 @@ APK 里还有一个与磁贴无关的 `Fetch` 类：设备上没有 curl 时，�
 
 装完后还有两步：
 
-1. 打开 App，点「授权 root」，在 Magisk 弹窗里允许。
+1. 打开 App，点「授权 root」，在 Root 管理器弹出的授权窗口中允许。
 2. 下拉控制中心 → 编辑 → 把 **Magpie** 拖出来。
 
 磁贴不会自己出现在下拉栏里，这是 Android 的规则，绕不过去。
 
 ## 为什么磁贴自己弹不出 root 授权框
 
-`TileService` 在后台运行，没有界面，弹不出系统授权对话框。
-所以必须先打开一次 App 完成授权——这也是这个 App 有界面的唯一理由。
+磁贴不主动发起 Root 授权，请先打开设置页并点「授权 root」。
 
 如果没授权就点磁贴，磁贴会显示「需要 root」并置灰。
 
@@ -150,7 +151,7 @@ su 的路径不写死：按 `su`、`/system/bin/su`、`/system/xbin/su`、`/sbin
 
 磁贴携带最后一次提交给系统的 `running` / `stopped`，由控制器在持锁状态下比较。画面过期或服务状态已变时，只核对状态，不把同一次点击变成启停；核对后确认状态才提示「请再点一次」。候选进程身份不可读时返回「状态未知」，拒绝条件切换，不猜测启停方向。
 
-磁贴 1.3.2 使用独立的 `tile-status` 和 `toggle-if-verified`；遇到旧控制器不会回退成旧命令。模块和磁贴请配套更新。SystemUI 提交更新是异步的，不保证与实际显示的时刻完全一致。
+自磁贴 1.3.2 起使用独立的 `tile-status` 和 `toggle-if-verified`；遇到旧控制器不会回退成旧命令。模块和磁贴请配套更新。SystemUI 提交更新是异步的，不保证与实际显示的时刻完全一致。
 
 ## 超时边界
 
@@ -169,9 +170,7 @@ sh tile-app/build.sh
 依赖：`aapt`、`zipalign`（apt 的 aarch64 版即可）、`javac`、`d8`、`apksigner`
 （后两个来自 Android build-tools，是 Java 程序，跨架构可用）、`android.jar`。
 
-**注意**：`aapt` 必须用正式平台（android-34），不能用 SDK 里那种
-`android-37.0` 的 preview jar——它没有完整属性表，连 `android:exported`
-都会报 "No resource identifier found"。
+**注意**：使用正式 SDK 平台。脚本依次查找 Android SDK 的 `android-34`、`android-35`、`android-36`，也可设置 `ANDROID_JAR` 指定正式平台的 JAR。预览版可能缺少 `aapt` 需要的属性表。
 
 ## 签名密钥
 
@@ -181,11 +180,3 @@ sh tile-app/build.sh
 请离线备份密钥和口令；发布时只允许受保护的签名作业访问。不要把密钥、口令或它们的编码副本提交到 Git。具体见[发布策略](../docs/release-policy.md)。
 
 丢了这把 key，后续版本的 APK 就没法和已装的兼容。
-
-## 与 BoxProxy 磁贴的差别
-
-BoxProxy 是 VPN App，磁贴和业务在同一进程，读状态是读内存，几乎零成本，
-所以它敢在磁贴里直接启停。
-
-magpie 是独立的 Go 进程，状态在 root 私有目录里，磁贴每次都要过一趟 su
-（约 100–300ms）。所以这里多了 5 秒缓存，点击后也先显示「处理中」再执行。

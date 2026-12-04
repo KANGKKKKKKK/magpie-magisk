@@ -56,7 +56,7 @@
 
 ## First install
 
-1. **Flash the module and reboot.** Under [Releases → Assets](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest), download the versioned `magpie-v*.zip`, **not** *Source code (zip)*. [Verify it](docs/operations.en.md#install-or-roll-back-the-gateway-binary), then choose **Modules → Install from storage** and select the ZIP without extracting it. To install the optional tile, press volume up when prompted. Reboot to activate the module and its DNS overlay. Flashing doesn't download the gateway.
+1. **Flash the module and reboot.** Download the versioned `magpie-v*.zip` from [releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest), **not** *Source code (zip)*. [Verify it](docs/operations.en.md#verify-the-module-zip), then choose **Modules → Install from storage** and select the ZIP without extracting it. To install the optional tile, press volume up when prompted. Reboot to activate the module and its DNS overlay. Flashing doesn't download the gateway.
 2. **Install the gateway binary.** Skip this step if the binary already works. Otherwise, tap **Action** to review the version, source and download size. Tap again within **10 minutes** to confirm. The installer rereads the manifest, checks the file size and SHA-256 hash, and runs the downloaded binary to verify its version before installing it.
 3. **Start the service and open the panel.** With the binary ready, tap Action to open the menu. **Volume down** moves to the next item; **volume up** selects it. If the service is stopped, choose **5 · Start**. Once the service is running, choose **6 · Open panel**. If the keys don't work, use the terminal instructions below.
 4. **Add a provider.** In Magpie's management panel, sign in to your provider or enter its API credentials, then enable a chat model. If you've already done this, [connect your client](#connect-a-client).
@@ -119,7 +119,7 @@ The **module status page** shows a service snapshot and recent logs, not provide
 
 ## Magpie screenshots
 
-These six screenshots show one Magpie setup. **Select a preview to view it at full size.** Providers, server counts and statistics are examples; the version shown may not be the latest.
+These screenshots illustrate the interface. Versions, settings and statistics may differ from your setup. **Select a preview to view it at full size.**
 
 ### General settings
 
@@ -127,16 +127,16 @@ These six screenshots show one Magpie setup. **Select a preview to view it at fu
 
 *Gateway mode changes which pages appear in the management panel. It doesn't turn on LAN access.*
 
-### Local masking · light and dark
+### Local masking
 
 <p align="center">
 <a href="docs/screenshots/privacy-light.jpg"><img src="docs/screenshots/previews/privacy-light.webp" width="300" alt="Light privacy dashboard: traffic from a client through Magpie to providers, followed by individual masking records"></a>
-<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="Dark privacy dashboard: masking statistics, traffic flow and request filters in the same layout as the light view"></a>
+<a href="docs/screenshots/privacy-dark.jpg"><img src="docs/screenshots/previews/privacy-dark.webp" width="300" alt="Dark privacy dashboard: masking statistics, traffic flow and request filters"></a>
 </p>
 
 *With [local masking](https://usemagpie.ai/docs/masking) enabled, the dashboard shows request paths and rule matches. Unmatched text, images and file data still reach the provider.*
 
-### MCP router and library · light and dark
+### MCP router and library
 
 <p align="center">
 <a href="docs/screenshots/mcp-light.jpg"><img src="docs/screenshots/previews/mcp-light.webp" width="300" alt="Light MCP library: the hub address, on-demand tools and code mode, followed by configured servers"></a>
@@ -147,7 +147,10 @@ These six screenshots show one Magpie setup. **Select a preview to view it at fu
 
 ### About and updates
 
-<p align="center"><a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie About settings: gateway version, automatic updates, release channel, download mirror and update source"></a></p>
+<p align="center">
+<a href="docs/screenshots/about-light.jpg"><img src="docs/screenshots/previews/about-light.webp" width="300" alt="Magpie About settings: version, check interval, update channel, automatic download and restart"></a>
+<a href="docs/screenshots/about-dark.jpg"><img src="docs/screenshots/previews/about-dark.webp" width="300" alt="Magpie About settings: gateway version, automatic updates, release channel, download mirror and update source"></a>
+</p>
 
 *The update channel here applies to the gateway. Update the Android module separately through your root manager.*
 

@@ -5,7 +5,7 @@
 
 - **桌面 Linux**：公共入口为 `sh tests/run-all.sh`；JVM 直接编译生产类，不再复制磁贴判定实现。计数描述当前套件，实际通过情况以对应运行记录为准。
 - **突变检验**：把安装器换回旧黑名单、把磁贴判据换回旧 `sed` 范围后，分别有 7 / 8 条断言失败；计数校验在「合计写错、分项仍对」时也会失败。这些用例不是只按新实现写的。
-- **真机 Android**：`test-lib` / `test-watchdog` / `test-service` 可直接运行，会自动选择可写临时目录；`test-install` 与 `test-action` 需要静态文件服务，设备上没有 `python3` 时跑不了。此前一次 mksh + toybox 对这三套的实测记录依次为 108 / 13 / 20；这是历史结果，不代表当前版本已在 Android 上全套重跑。`test-lib` 中两项 JSON 校验因缺少 `python3` 而显示 `SKIP`，**SKIP 不等于 PASS**。
+- **真机 Android**：`test-lib`、`test-watchdog`、`test-service` 可在隔离环境直接运行，会选择可写临时目录。`test-install`、`test-action` 需能访问静态夹具服务，不在设备上生成夹具。此前一次 mksh + toybox 对前三套的实测依次为 108 / 13 / 20 条；这是历史结果，不代表当前版本已在 Android 上重跑。没有 `python3` 时，`test-lib` 不做 JSON 解析复验，并把夹具地址检查标为 `SKIP`；**SKIP 不等于 PASS**。
 
 | 套件 | 断言数 | 测什么 |
 | --- | --- | --- |
@@ -20,13 +20,15 @@
 
 公共入口使用 Python 绑定随机回环端口后才生成夹具，为各套件单独指定 `TEST_BASE`；按照同一次运行的返回码与 PASS/FAIL/SKIP 输出核对文档，不再为计数重复跑整套。
 
-手动分开运行时，需要夹具的套件（install、action）要先起一个静态文件服务；watchdog、service、lib 不需要。
-换端口跑时，夹具必须用同一地址生成，否则清单里的下载地址对不上，会看到一堆假失败：
+手动分开运行时，只有 `test-install`、`test-action` 需要静态夹具服务。在仓库根目录的一个终端运行：
 
 ```sh
-TEST_SRV=http://127.0.0.1:18999
-python3 tests/make-fixtures.py /tmp/fx --base "$TEST_SRV"
+FX=$(mktemp -d)
+python3 tests/make-fixtures.py "$FX" --base http://127.0.0.1:18999 &&
+  python3 -m http.server 18999 --bind 127.0.0.1 --directory "$FX"
 ```
+
+在另一个终端执行下文的测试命令。换端口时，`--base`、服务端口与 `TEST_SRV` 必须一致。用完后在服务终端按 Ctrl+C，再清理本次的临时夹具目录 `"$FX"`。
 
 ## lib.sh 的纯函数
 
@@ -42,7 +44,7 @@ sh tests/test-lib.sh
 3. **IP 格式**：`abc`、`999.999.999.999`、`8.8.8`、`01.2.3.4`、`1::2::3` 都要被拒，
    合法的 IPv4/IPv6（含 `::ffff:1.2.3.4`）要放行；
 4. **JSON 转义**：引号、反斜杠、换行不能把 `status.json` 变成非法 JSON；
-5. **安装/卸载路径**：两者使用同一默认拒绝白名单，只允许本模块的两个目标目录及子目录；非白名单路径、路径归一化异常和符号链接均拒绝。安装器 `status/check/plan/install/rollback` 每个入口都验证，沙箱断言确保拒绝前不创建目标、不执行目标下的本体；
+5. **安装路径**：安装器只向 `/data/adb/magpie` 或其子目录部署和回退；旧模块目录只允许 `status` 检查。路径不合法时，沙箱验证不会创建目标或执行其中的本体。卸载不会递归删用户数据；
 6. **磁贴 launcher 对账**：只把目标包、User 0 的 `disabledComponents` 小节内完整类名视为已隐藏；测试覆盖空集合不打印标题、列表尾没有空行、`enabled` 或相邻小节、其他包、其他用户、完整类名精确匹配，以及 `pm dump` 失败/空输出时补做幂等 disable。
 
 路径回归只在临时沙箱中运行。安装器基础用例会改写临时 `lib.sh` 副本中的路径 helper，使它只允许对应沙箱；新增白名单回归则直接测试真实 helper。该夹具不会改生产文件，生产脚本没有路径绕过开关。
@@ -56,7 +58,7 @@ sh tests/test-watchdog.sh
 把 `service.sh` 里看门狗的循环体抽出来，接一段沙箱前言，前台跑固定轮数，检查：
 
 1. 本体缺失时**只记一次**日志、**不尝试拉起**；
-2. 拉起一直失败时，失败计数累加、退避按 20/40/80… 递增；
+2. 拉起一直失败时，失败计数累加、退避从当前巡检间隔开始倍增（默认 30/60/120…，最多 600 秒）；
 3. 拉起成功时不报失败；
 4. `run/.user_stopped` 存在时不拉起。
 
@@ -70,9 +72,7 @@ sh tests/test-watchdog.sh
 ## `[执行]` 按钮的分支
 
 ```sh
-python3 tests/make-fixtures.py /tmp/fx
-(cd /tmp/fx && python3 -m http.server 8899 --bind 127.0.0.1) &
-TEST_SRV=http://127.0.0.1:8899 sh tests/test-action.sh
+TEST_SRV=http://127.0.0.1:18999 sh tests/test-action.sh
 ```
 
 这一节是整套 20 个主组里的 4 个「分支选择」用例，只看选了哪条路，不验启停实现
@@ -80,8 +80,7 @@ TEST_SRV=http://127.0.0.1:8899 sh tests/test-action.sh
 
 1. 本体缺失 → 进安装流程，**不调用启停**，也不提前下载；
 2. 本体损坏 → 同样进安装流程；
-3. 本体就绪且服务在跑 → 进停止分支（进程判定是桩，恒为「在跑」，
-   所以停止循环必然超时，此时如实报失败才算对）；
+3. 本体就绪且服务在跑 → 进停止分支（控制器桩返回 7，验证菜单如实报告停止失败）；
 4. 本体就绪但服务没跑 → 进启动分支。
 
 隔离的关键是两处：`action.sh` 与 `install.sh` 的 `CONF` 都要改指沙箱配置，
@@ -94,9 +93,7 @@ Nova 回归执行真实 `menu`、`fg_pkg` 与 `run_item`，只替换按键、焦
 需要一个静态文件服务来提供夹具。
 
 ```sh
-python3 tests/make-fixtures.py /tmp/fx
-(cd /tmp/fx && python3 -m http.server 8899 --bind 127.0.0.1) &
-TEST_SRV=http://127.0.0.1:8899 sh tests/test-install.sh
+TEST_SRV=http://127.0.0.1:18999 sh tests/test-install.sh
 ```
 
 主要用例（详见 `test-install.sh`）：
@@ -137,7 +134,7 @@ sh tests/test-service.sh
 2. **`stop` 在主进程已消失时**：仍要清掉 MCP 孤儿进程（原来会在「未在运行」处提前
    return，孤儿子进程留在后台越积越多）。
 3. **`stop` 在主进程存在时**：主进程和孤儿都要收掉。
-4. **`start` 前只清 MCP 孤儿**：按命令行里的 ` mcp ` 判断，用户手上正在跑的
+4. **`start` 前只清 MCP 孤儿**：核对本体身份及精确的 `argv[1]`，用户手上正在跑的
    `magpie update`、`gateway-key` 不会被误杀。
 5. **自定义 `magpie_path`**：`magpie` 命令读的是配置里的目录，不是写死的默认路径。
 6. **`start` 按 `MAGPIE_DNS` 生成 `resolv.conf`**：Go 静态 PIE 只认这个文件；
@@ -169,7 +166,7 @@ Android 上还要验证管理器的精简 `PATH`。若没有可信的 `curl`，�
 
 ## 发布中断恢复
 
-按[发布策略](../docs/release-policy.md)从 `main` 运行 `mode=finalize` 核对原草稿，或 `mode=recover` 核对已公开且不可变的正式包并提更新 PR。不重建、不覆盖已有资产，也不从 `main` 生成 tag 的 provenance。
+按[发布与恢复](../docs/release-policy.md#发布与恢复)选择 `finalize` 或 `recover`，不要重建或覆盖已有资产。
 
 ## 磁贴审查回归与验证边界
 
