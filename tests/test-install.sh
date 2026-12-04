@@ -504,6 +504,43 @@ printf '\nmagpie_pick_flock() { return 1; }\n' >> "$BASE/scripts/lib.sh"
 _out=$(run install --yes); _rc=$?
 case "$_rc:$_out" in 1:*缺少可用的*flock*) ok "没有 flock 时不回退不安全目录锁" ;; *) bad "无 flock 未明确失败：$_rc $_out" ;; esac
 
+step "24 二次确认只接受 0 到 CONFIRM_WINDOW 的时间差（含边界）"
+# 只在沙箱 lib 中替换 date，固定 epoch 秒数，避免边界用例随墙钟跳秒。
+# 仍执行完整安装入口和既有 HTTP 夹具；其他 date 格式照常调用真实命令。
+for _confirm_age in 0 300 600 601 -1; do
+  fresh
+  cat >> "$BASE/scripts/lib.sh" <<'CONFIRM_CLOCK'
+date() {
+  if [ "$1" = +%s ]; then
+    printf '2000000000\n'
+  else
+    command date "$@"
+  fi
+}
+CONFIRM_CLOCK
+  printf '%s\n' "$((2000000000 - _confirm_age))" > "$BASE/.install.pending"
+  _out=$(run install); _rc=$?
+  case "$_confirm_age" in
+    0|300|600)
+      case "$_rc:$_out" in
+        0:*"已确认，开始安装。"*"已安装 magpie 9.9.9"*) ok "age=$_confirm_age 接受确认并安装成功" ;;
+        *) bad "age=$_confirm_age 未接受有效确认：$_rc $_out" ;;
+      esac
+      [ -x "$BASE/bin/magpie" ] && [ "$(sh "$BASE/bin/magpie" --version 2>/dev/null)" = "magpie 9.9.9" ] && ok "age=$_confirm_age 落盘内容正确" || bad "age=$_confirm_age 没有可用本体"
+      [ ! -e "$BASE/.install.pending" ] && ok "age=$_confirm_age 消费确认标记" || bad "age=$_confirm_age 留下确认标记"
+      ;;
+    *)
+      case "$_rc:$_out" in
+        0:*"已确认，开始安装。"*) bad "age=$_confirm_age 错误接受确认" ;;
+        0:*"确认后才会下载"*) ok "age=$_confirm_age 拒绝旧确认并重新展示方案" ;;
+        *) bad "age=$_confirm_age 未重新请求确认：$_rc $_out" ;;
+      esac
+      [ ! -e "$BASE/bin/magpie" ] && ok "age=$_confirm_age 不部署本体" || bad "age=$_confirm_age 未确认却已部署"
+      [ "$(cat "$BASE/.install.pending" 2>/dev/null)" = 2000000000 ] && ok "age=$_confirm_age 刷新确认时间" || bad "age=$_confirm_age 未刷新确认标记"
+      ;;
+  esac
+done
+
 echo
 echo "结果： PASS $PASS ， FAIL $FAIL"
 [ "$FAIL" = "0" ] || exit 1

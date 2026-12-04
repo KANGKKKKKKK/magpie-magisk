@@ -764,7 +764,8 @@ cmd_install() {
     _t=$(cat "$PENDING" 2>/dev/null)
     _now=$(date +%s)
     case "$_t" in ''|*[!0-9]*) _t=0 ;; esac
-    if [ $((_now - _t)) -le "$CONFIRM_WINDOW" ]; then
+    _age=$((_now - _t))
+    if [ "$_age" -ge 0 ] && [ "$_age" -le "$CONFIRM_WINDOW" ]; then
       say "已确认，开始安装。"
       _yes=1
       rm -f "$PENDING" 2>/dev/null
