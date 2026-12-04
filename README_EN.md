@@ -19,11 +19,11 @@
 </p>
 
 <p align="center">
-  <a href="#before-you-install"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root managers: Magisk, KernelSU and APatch; see Before you install for test coverage"></a>
+  <a href="#first-install"><img src="https://img.shields.io/badge/Root-Magisk%20%7C%20KernelSU%20%7C%20APatch-E05D44?style=for-the-badge" alt="Root managers: Magisk, KernelSU and APatch"></a>
 </p>
 
 <p align="center">
-  <a href="#before-you-install"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Platform: Android arm64; root required"></a>
+  <a href="#first-install"><img src="https://img.shields.io/badge/Android-arm64-3DDC84?style=for-the-badge&amp;logo=android&amp;logoColor=white" alt="Platform: Android arm64; root required"></a>
   <a href="https://github.com/yetone/magpie"><img src="https://img.shields.io/badge/Powered_by-Magpie-8B5CF6?style=for-the-badge" alt="Powered by the Magpie gateway"></a>
 </p>
 
@@ -53,18 +53,6 @@
 - **Runs without an open terminal.** The module starts Magpie at boot and restarts it after a crash. If you stop it through the module, it stays off until you start it again or reboot.
 - **Local by default.** The API and management panel listen only on the phone's loopback address. LAN mode shares the API but keeps the panel on the phone.
 - **DNS and certificates.** The module supplies DNS settings for the gateway's Go requests and bundles Android's existing CA certificates. It doesn't install root certificates or run a DNS server.
-
-## Before you install
-
-You need a rooted **arm64 Android phone** and a root manager that supports modules. Before flashing, back up the phone and learn how to disable the module if it won't boot. The ZIP contains service scripts, a status page and an optional Quick Settings tile, **not the gateway binary, models, accounts or API credit**.
-
-| Component | Requirements and test coverage |
-| --- | --- |
-| Phone and root manager | Device checks used **Android 14 / HyperOS 2.0, arm64, Magisk 31.1**. The scripts include code for KernelSU and APatch, but neither setup has been tested end to end on hardware. The installer doesn't download arm32 or x86 builds. |
-| Manager controls | Magisk [v28.0](https://github.com/topjohnwu/Magisk/releases/tag/v28.0) added the **Action** button for modules with `action.sh`. No button? Use the terminal instructions below. Gateway installation and service control require `flock` from the system or the manager's BusyBox. |
-| Optional tile | The [tile APK](tile-app/AndroidManifest.xml) requires Android 10 (API 29) or later. **This is the tile's minimum**, not a tested Android version range for the gateway. The gateway works without it. |
-
-On the device above, the v1.4.1 test build was used to upgrade from v1.4.0, activate after reboot, and verify that the tile stops and starts the gateway while unlocked and the local API recovers. Additional, limited tile checks were completed on ColorOS 17 / KernelSU: hiding the launcher icon, long-pressing the tile to open settings after hiding it, and matching the tile display to the running state. On Redmi K50 (Android 14 / HyperOS 2 / Magisk), the v1.4.3 tile APK was updated with the original signature, preserving tile order and the hidden-icon setting, and its Control Center appearance was checked; the module was not flashed and the gateway was not restarted. These limited checks are not end-to-end validation. KernelSU / APatch still lack full hardware validation; Android 10, lock-screen toggling, and uninstall were not tested.
 
 ## First install
 
