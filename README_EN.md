@@ -64,7 +64,7 @@ You need a rooted **arm64 Android phone** and a root manager that supports modul
 | Manager controls | Magisk [v28.0](https://github.com/topjohnwu/Magisk/releases/tag/v28.0) added the **Action** button for modules with `action.sh`. No button? Use the terminal instructions below. Gateway installation and service control require `flock` from the system or the manager's BusyBox. |
 | Optional tile | The [tile APK](tile-app/AndroidManifest.xml) requires Android 10 (API 29) or later. **This is the tile's minimum**, not a tested Android version range for the gateway. The gateway works without it. |
 
-On the device above, the v1.4.1 test build was used to upgrade from v1.4.0, activate after reboot, and verify that the tile stops and starts the gateway while unlocked and the local API recovers. Android 10, lock-screen toggling, and uninstall were not tested.
+On the device above, the v1.4.1 test build was used to upgrade from v1.4.0, activate after reboot, and verify that the tile stops and starts the gateway while unlocked and the local API recovers. Additional, limited tile checks were completed on ColorOS 17 / KernelSU: hiding the launcher icon, long-pressing the tile to open settings after hiding it, and matching the tile display to the running state. On Redmi K50 (Android 14 / HyperOS 2 / Magisk), the v1.4.3 tile APK was updated with the original signature, preserving tile order and the hidden-icon setting, and its Control Center appearance was checked; the module was not flashed and the gateway was not restarted. These limited checks are not end-to-end validation. KernelSU / APatch still lack full hardware validation; Android 10, lock-screen toggling, and uninstall were not tested.
 
 ## First install
 
@@ -192,7 +192,7 @@ For more symptoms and log locations, see the [diagnostics guide](docs/operations
 
 The [boot watchdog](service.sh) monitors the gateway; the [service controller](scripts/magpie.service) starts and stops it. The [installer](scripts/install.sh) downloads the binary. The [status page](webroot/index.html) shows a snapshot; the [Quick Settings tile](tile-app/) lets you start or stop the service.
 
-On Linux, `sh tests/run-all.sh` requires Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL. It runs the shell suites (**889 assertions total**), **470 JVM cases**, 178 Python tests and 13 WebUI tests. These are host tests, not device compatibility checks. See the [test guide (Chinese)](tests/README.md) for dependencies, fixtures and coverage.
+On Linux, `sh tests/run-all.sh` requires Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL. It runs the shell suites (**904 assertions total**), **470 JVM cases**, 178 Python tests and 13 WebUI tests. These are host tests, not device compatibility checks. See the [test guide (Chinese)](tests/README.md) for dependencies, fixtures and coverage.
 
 To build the module ZIP, set `MAGPIE_KEYSTORE` and `MAGPIE_KS_PASS` for **your own test signing key**, or put a `magpie-tile.apk` with the expected version and signature in the repository root. A fresh clone includes neither. Run `sh build.sh dist`; see the [tile build guide (Chinese)](tile-app/README.md#构建) and [release verification policy (Chinese)](docs/release-policy.md). Don't commit credentials or distribute a test-signed build as an official release.
 

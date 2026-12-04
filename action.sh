@@ -234,7 +234,7 @@ device_hint() {
   echo
   echo "其他设备（运行态核验成功后再使用）："
   echo "  接口  http://$_lan:$API_PORT/v1"
-  echo "  密钥  面板 › 网关 › 调用密钥，用名为 Magpie 的那把"
+  echo "  密钥  面板 › 网关 › 调用密钥，使用任意已启用的完整网关密钥（名称不限）"
 }
 
 set_gateway() {

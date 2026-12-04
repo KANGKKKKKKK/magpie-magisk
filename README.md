@@ -64,7 +64,9 @@
 | 管理器操作 | Magisk 从 [v28.0](https://github.com/topjohnwu/Magisk/releases/tag/v28.0) 起支持模块的 `action.sh`，对应模块页的「执行」按钮。没有按钮时，可用下文的终端命令。安装本体和启停服务都需要 `flock`，可由系统或管理器自带的 BusyBox 提供。 |
 | 可选磁贴 | [磁贴 APK](tile-app/AndroidManifest.xml) 要求 Android 10（API 29）及以上。**这个下限只针对磁贴**，不能据此判断网关支持哪些系统。不装磁贴也能使用网关。 |
 
-已在上述真机环境用 v1.4.1 的配套测试包验证从 v1.4.0 升级、重启激活，以及解锁状态下通过磁贴停止、启动并恢复本机 API。尚未覆盖 Android 10、锁屏启停和卸载。
+已在上述真机环境用 v1.4.1 的配套测试包验证从 v1.4.0 升级、重启激活，以及解锁状态下通过磁贴停止、启动并恢复本机 API。
+
+另有局部磁贴验收：ColorOS 17 / KernelSU 已验证隐藏桌面图标、隐藏后长按磁贴进入设置，以及运行状态与磁贴显示一致；Redmi K50（Android 14 / HyperOS 2 / Magisk）已验证 v1.4.3 的原签名磁贴 App 覆盖更新、保留磁贴顺序和图标隐藏设置，并确认控制中心显示效果，未刷入模块或重启网关。局部验收不等于全流程验证；KernelSU / APatch 仍未做完整真机验证，Android 10、锁屏启停和卸载也尚未覆盖。
 
 ## 首次安装
 
@@ -192,7 +194,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **889 条断言**，另有 **470 条 JVM 用例**、178 个 Python 用例和 13 个 WebUI 用例。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **904 条断言**，另有 **470 条 JVM 用例**、178 个 Python 用例和 13 个 WebUI 用例。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 
