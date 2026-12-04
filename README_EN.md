@@ -119,15 +119,15 @@ Send `hi` and wait for **a reply from the model**. The panel and model list can 
 > [!WARNING]
 > With the defaults, LAN mode binds the API to `0.0.0.0` (all IPv4 interfaces, not just Wi-Fi). HTTP is unencrypted; don't forward either port to the internet. After switching back to local mode, check the active listeners, not just the saved settings: **both the API and the panel** should listen only on loopback.
 
-## Which panel do I need?
+## Management panel and module status page
 
-Use **Magpie's management panel (P1)** for providers, models and gateway keys. **Action → 6** opens it in your browser. To show its verified address, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'` (default: `http://127.0.0.1:3430/`). If it prints nothing, run the self-check; don't sign in at a guessed address. If prompted for a password, read `/data/adb/magpie/data/web.key` (default path) in a trusted root file viewer on the phone. **This isn't the client's API key.**
+Use **Magpie's management panel** for providers, models and gateway keys. **Action → 6** opens it in your browser. To show its verified address, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'` (default: `http://127.0.0.1:3430/`). If it prints nothing, run the self-check; don't sign in at a guessed address. If prompted for a password, read `/data/adb/magpie/data/web.key` (default path) in a trusted root file viewer on the phone. **This isn't the client's API key.**
 
-The **module status page (P2)** shows a service snapshot and recent logs, not provider settings. The API address comes from your configuration; any panel URL was verified when the snapshot was taken. Open P2 in KernelSU WebUI, WebUI-X or another WebUI host. Hosts with `ksu.exec` may open P1 after checking its listener; append `#status` to stay on P2. A snapshot older than five minutes is stale, not proof the service stopped.
+The **module status page** shows a service snapshot and recent logs, not provider settings. The API address comes from your configuration; any panel URL was verified when the snapshot was taken. Open the module status page in KernelSU WebUI, WebUI-X or another WebUI host. Hosts with `ksu.exec` may open Magpie's management panel after checking its listener; append `#status` to stay on the module status page. A snapshot older than five minutes is stale, not proof the service stopped.
 
-<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="Module status page (P2): service status and API connection information"></a></p>
+<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="Module status page: service status and API connection information"></a></p>
 
-*Earlier version of P2. Select the image for the full screenshot. Current snapshots omit keys; review logs before sharing.*
+*Earlier version of the module status page. Select the image for the full screenshot. Current snapshots omit keys; review logs before sharing.*
 
 ## Magpie screenshots
 
@@ -184,7 +184,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 | Phone connects, but tablet times out or gets a 401 | Check the **active API listener** in `[7/10]` and the phone's LAN IP in your client. For a 401, enter the full value of an enabled **gateway key**, not `web.key` or a masked key. |
 | Model list loads, but chat fails | Check the provider login, remaining quota and exact model ID. For a 404, check the protocol and make sure the client hasn't added `/v1` twice. |
 | DNS connection refused at `[::1]:53` | See which nameservers `[8/10]` finds in `/etc/resolv.conf`. Reboot after flashing so the DNS configuration takes effect. The module doesn't run a DNS server on port 53. |
-| Status page or tile is out of date | P2 shows a snapshot; use the service status command for a live check. For a stale tile, open Quick Settings, then check `[9/10]` for root access and whether the tile app is frozen. |
+| Status page or tile is out of date | The module status page shows a snapshot; use the service status command for a live check. For a stale tile, open Quick Settings, then check `[9/10]` for root access and whether the tile app is frozen. |
 
 For more symptoms and log locations, see the [diagnostics guide](docs/operations.en.md#diagnose-problems-with-the-self-check-and-logs). When [reporting a module issue](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose), include your device model, Android and module versions, root manager name and version, and redacted self-check output. **Remove API keys, panel passwords and links containing `?k=` from logs and screenshots.** Report provider, model or account issues to [upstream Magpie](https://github.com/yetone/magpie/issues).
 

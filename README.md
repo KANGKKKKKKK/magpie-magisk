@@ -119,15 +119,15 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 > [!WARNING]
 > 从默认配置切到局域网模式后，API 会监听 `0.0.0.0`（所有 IPv4 接口，不限于 Wi-Fi）。HTTP 不加密，请勿将任一端口转发到公网。用完切回「仅本机」，确认 **API 和管理面板**都只监听回环地址，不要只看已保存的配置。
 
-## 该打开哪个面板？
+## 管理面板与模块状态页
 
-**Magpie 管理面板**（P1）用来配置供应商、模型和网关密钥。选「执行」→ **6** 可在浏览器中打开。只想查地址时，运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`（默认 `http://127.0.0.1:3430/`）。没有返回地址就先自检，不要猜地址登录。若面板要求密码，请在手机上用可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。**它不是客户端的 API 密钥。**
+**Magpie 管理面板**用来配置供应商、模型和网关密钥。选「执行」→ **6** 可在浏览器中打开。只想查地址时，运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`（默认 `http://127.0.0.1:3430/`）。没有返回地址就先自检，不要猜地址登录。若面板要求密码，请在手机上用可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。**它不是客户端的 API 密钥。**
 
-**模块状态页**（P2）显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开 P2。支持 `ksu.exec` 的宿主核验监听后可能直接进入 P1；在地址末尾加 `#status` 可留在 P2。快照超过五分钟只表示信息过期，不代表服务已停止。
+**模块状态页**显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开模块状态页。支持 `ksu.exec` 的宿主核验监听后可能直接打开 Magpie 管理面板；在地址末尾加 `#status` 可留在模块状态页。快照超过五分钟只表示信息过期，不代表服务已停止。
 
-<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页（P2）：运行状态和 API 接入信息"></a></p>
+<p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页：运行状态和 API 接入信息"></a></p>
 
-*旧版 P2 的局部截图，点图可看全图。当前的状态快照不含密钥，分享日志前仍需检查。*
+*旧版模块状态页的局部截图，点图可看全图。当前的状态快照不含密钥，分享日志前仍需检查。*
 
 ## Magpie 界面展示
 
@@ -184,7 +184,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 | 手机能用，平板超时或报 401 | 看 `[7/10]` 中 API 的**实际监听地址**，并核对客户端中的手机局域网 IP。遇到 401，确认使用的是完整且已启用的**网关密钥**，而不是 `web.key` 或打码后的密钥。 |
 | 能列出模型，但聊天失败 | 检查供应商登录状态、剩余额度和模型 ID。遇到 404，检查协议是否选对、客户端是否重复添加了 `/v1`。 |
 | DNS 报错：`[::1]:53` 拒绝连接 | 看 `[8/10]` 从 `/etc/resolv.conf` 读到了哪些 DNS 服务器。刷入后须重启手机，DNS 配置才会生效。模块不会在 53 端口运行 DNS 服务器。 |
-| 状态页或磁贴显示旧状态 | P2 显示的是快照，可用服务状态命令查当前状态。若是磁贴，先展开控制中心刷新，再用 `[9/10]` 检查 root 授权和应用冻结情况。 |
+| 状态页或磁贴显示旧状态 | 模块状态页显示的是快照，可用服务状态命令查当前状态。若是磁贴，先展开控制中心刷新，再用 `[9/10]` 检查 root 授权和应用冻结情况。 |
 
 更多症状和日志位置见[排障指南](docs/operations.md#用自检和日志定位故障)。[反馈模块问题](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose)时，请附设备型号、Android 和模块版本、root 管理器名称及版本，以及脱敏后的自检输出。**分享日志和截图前，请删去 API 密钥、面板密码及含 `?k=` 的链接。** 供应商、模型或账号问题请向 [Magpie 上游项目](https://github.com/yetone/magpie/issues)反馈。
 
