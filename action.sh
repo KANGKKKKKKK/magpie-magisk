@@ -255,6 +255,7 @@ set_gateway() {
     return 4
   fi
   read_runtime_listeners
+  _gateway_write=0
   if gateway_target_matches "$_to"; then
     echo "监听配置已经匹配「$(gateway_actual)」。"
     if runtime_matches_gateway "$_to"; then
@@ -268,6 +269,16 @@ set_gateway() {
     fi
     echo "运行态尚未生效。"
   else
+    _gateway_write=1
+  fi
+
+  # 本体损坏时仍可停止旧服务，但无法重启时不能先改配置、让菜单显示新模式。
+  # 已确认停止时不需要重启，仍可为下次启动保存配置。
+  if [ "$ACTION_STATE" = running ] && ! require_installation; then
+    echo "未修改监听配置，也未重启；若需立即关闭旧监听，请先停止旧服务。"
+    return 1
+  fi
+  if [ "$_gateway_write" = 1 ]; then
     write_conf_host "$(gateway_host "$_to")" || return 1
     echo "已写入监听配置目标「$(gateway_actual)」。"
   fi
@@ -282,8 +293,6 @@ set_gateway() {
     return 1
   fi
 
-  # 恢复菜单在本体缺失时仍可进入，切地址也不能绕过重启的就绪检查。
-  require_installation || return 1
   echo "正在重启，让新地址生效 ..."
   sh "$SERVICE" restart
   _restart_rc=$?

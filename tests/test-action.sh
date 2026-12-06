@@ -330,10 +330,11 @@ run_start_menu() {
     stop_keys() { :; }
     dumpsys() { printf "  mCurrentFocus=Window{123456 u0 %s/.MainActivity}\n" "$TEST_FG_PKG"; }
     _test_key_step=0
+    _test_key_downs=$(((TEST_MENU_TARGET + ITEMS - SEL) % ITEMS))
     read_key() {
       _test_key_step=$((_test_key_step + 1))
-      if [ "$_test_key_step" -le "$((TEST_MENU_TARGET - 2))" ]; then KEYLAST=down
-      elif [ "$_test_key_step" -eq "$((TEST_MENU_TARGET - 1))" ]; then KEYLAST=up
+      if [ "$_test_key_step" -le "$_test_key_downs" ]; then KEYLAST=down
+      elif [ "$_test_key_step" -eq "$((_test_key_downs + 1))" ]; then KEYLAST=up
       else KEYLAST=timeout; fi
     }
     menu
@@ -513,6 +514,59 @@ for _target in lan local; do
     [ "$rc" -eq 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '配置待下次启动生效' &&
       ok "$_target / $_config 确认 stopped 且无监听时允许保存待下次启动" ||
       bad "$_target / $_config stopped 对照失败：$rc $out"
+  done
+done
+
+echo '== 25 旧服务仍在且不能重启：切换失败不改配置、菜单不显示新模式'
+for _disk in missing broken; do
+  for _case in narrow narrow-menu widen matched stopped; do
+    _state=running; _current=lan; _target=local
+    case "$_case" in
+      widen) _current=local; _target=lan ;;
+      matched) _current=local ;;
+      stopped) _state=stopped ;;
+    esac
+    build missing "$_state" "$_current"
+    if [ "$_disk" = broken ]; then printf 'not a binary\n' > "$B/bin/magpie"; chmod 755 "$B/bin/magpie"; fi
+    if [ "$_state:$_current" = running:lan ]; then
+      printf 'api=nonlocal\nweb=local 127.0.0.1\n' > "$B/listeners"
+    elif [ "$_state:$_current" = running:local ]; then
+      printf 'api=local 127.0.0.1\nweb=local 127.0.0.1\n' > "$B/listeners"
+    fi
+    cp "$B/cfg" "$B/cfg.before"
+    cp "$B/listeners" "$B/listeners.before"
+    if [ "$_case" = narrow-menu ]; then
+      out=$(run_start_menu com.sukisu.nova 1 2>&1); rc=$?
+    else
+      out=$(run "$_target" 2>&1); rc=$?
+    fi
+    case "$_case" in
+      stopped)
+        [ "$rc" -eq 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '配置待下次启动生效' &&
+          grep -qx 'MAGPIE_ADDR="127.0.0.1:3425"' "$B/cfg" &&
+          ok "$_disk 已停止时仍可保存新配置供下次启动" || bad "$_disk 停止态不能保存配置：$rc $out"
+        ;;
+      matched)
+        [ "$rc" -eq 0 ] && [ ! -s "$B/calls.log" ] && cmp -s "$B/cfg" "$B/cfg.before" &&
+          has "$out" '无需重启' && ok "$_disk 配置与监听已符合目标，无需可执行本体" ||
+          bad "$_disk 已生效模式被本体检查拦住：$rc $out"
+        ;;
+      *)
+        if [ "$_case" = narrow-menu ]; then
+          _expected_rc=0  # 菜单打印动作失败原因，再按既有流程收尾
+        else
+          _expected_rc=1
+        fi
+        if [ "$rc" -eq "$_expected_rc" ] && [ ! -s "$B/calls.log" ] &&
+           cmp -s "$B/cfg" "$B/cfg.before" && cmp -s "$B/listeners" "$B/listeners.before" &&
+           has "$out" '未修改监听配置，也未重启' && ! has "$out" '已写入监听配置目标' &&
+           { [ "$_case" != narrow-menu ] || ! has "$out" '网关配置  API 与面板均为仅本机'; }; then
+          ok "$_disk $_case 拒绝改配置且保留旧监听"
+        else
+          bad "$_disk $_case 切换失败后仍改了配置或误报模式：$rc $out"
+        fi
+        ;;
+    esac
   done
 done
 

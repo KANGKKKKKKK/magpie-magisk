@@ -30,20 +30,22 @@ put_elf() { mkdir -p "$WD/bin"; printf '\177ELF\002\001\001' > "$WD/bin/magpie";
 
 build() {
   rounds=$1
-  rm -rf "$WD"; mkdir -p "$WD/run" "$WD/scripts"
-  cp "$HERE/../scripts/lib.sh" "$WD/scripts/lib.sh"
+  rm -rf "$WD"; mkdir -p "$WD/run" "$WD/scripts" "$WD/proc"
+  # 进程目录定向到夹具，令其中的相对写入也不可能落到真实 /proc。
+  sed 's|"/proc/\$1|"$WD/proc/$1|g' "$HERE/../scripts/lib.sh" > "$WD/scripts/lib.sh"
   printf '1\n' > "$WD/probe"
   : > "$WD/before.sh"
   printf 'exit 1\n' > "$WD/start.sh"
   cat > "$WD/fixture.sh" <<'FIXTURE'
 # 只模拟外部观测：进程枚举、/proc 样本、时钟和控制器结果。
-# PID 是不存在的夹具编号；oom 读取总返回 -1000，绝不写真实 /proc。
-clear_process() { printf '1\n' > "$WD/probe"; rm -f "$WD/proc.stat" "$WD/pid"; }
+clear_process() { printf '1\n' > "$WD/probe"; rm -f "$WD/pid"; }
 show_process() {
   printf '0 %s\n' "$1" > "$WD/probe"
   printf '%s\n' "$1" > "$WD/pid"
+  mkdir -p "$WD/proc/$1"
   # comm 故意包含空格与右括号，starttime 是 stat 的第 22 项。
-  printf '%s (magpie ) worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 %s\n' "$1" "$2" > "$WD/proc.stat"
+  printf '%s (magpie ) worker) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 %s\n' "$1" "$2" > "$WD/proc/$1/stat"
+  [ -e "$WD/proc/$1/oom_score_adj" ] || printf '%s\n' -1000 > "$WD/proc/$1/oom_score_adj"
 }
 put_elf() { mkdir -p "$WD/bin"; printf '\177ELF\002\001\001' > "$WD/bin/magpie"; chmod 755 "$WD/bin/magpie"; }
 magpie_main_pid() {
@@ -57,18 +59,25 @@ magpie_pid_command() {
     rm "$WD/reuse-in-probe"
     show_process "$1" "$((_clock * 100))"
   fi
+  if [ -e "$WD/replace-proc-dir" ] && [ . -ef "$WD/proc/$1" ]; then
+    # 身份样本保持一致，目录已经不是同一个：写入前还必须校验目录身份。
+    rm "$WD/replace-proc-dir"
+    mv "$WD/proc/$1" "$WD/previous-proc"
+    mkdir "$WD/proc/$1"
+    cp "$WD/previous-proc/stat" "$WD/proc/$1/stat"
+    printf '500\n' > "$WD/proc/$1/oom_score_adj"
+  fi
   [ "$1" = "$(command cat "$WD/pid" 2>/dev/null)" ] && [ "$2" = serve ] && [ "$3" = "$WD/bin/magpie" ]
 }
 cat() {
   case "$*" in
-    /proc/uptime)
+    "$WD/proc/uptime")
       [ ! -e "$WD/uptime-unreadable" ] || return 1
       if [ -e "$WD/uptime-malformed" ]; then printf 'unknown\n'; else printf '%s.00 0.00\n' "$_clock"; fi ;;
-    /proc/*/stat)
+    "$WD"/proc/*/stat)
       [ ! -e "$WD/stat-unreadable" ] || return 1
-      [ "$1" = "/proc/$(command cat "$WD/pid" 2>/dev/null)/stat" ] || return 1
-      if [ -e "$WD/stat-malformed" ]; then printf 'truncated\n'; else command cat "$WD/proc.stat"; fi ;;
-    /proc/*/oom_score_adj) printf '%s\n' -1000 ;;
+      [ "$1" = "$WD/proc/$(command cat "$WD/pid" 2>/dev/null)/stat" ] || return 1
+      if [ -e "$WD/stat-malformed" ]; then printf 'truncated\n'; else command cat "$1"; fi ;;
     *) command cat "$@" ;;
   esac
 }
@@ -78,7 +87,14 @@ date() {
     echo "$((_clock + _wall))"
   else printf 'T%s\n' "$_clock"; fi
 }
-lan_ip() { echo sampled >> "$WD/lan-probes"; echo 192.168.1.2; }
+lan_ip() {
+  echo sampled >> "$WD/lan-probes"
+  if [ -e "$WD/reuse-after-sample" ]; then
+    _fake_pid=$(command cat "$WD/pid") || return 1
+    show_process "$_fake_pid" "$((_clock * 100))"
+  fi
+  echo 192.168.1.2
+}
 wait_boot_completed() { return 0; }
 rotate_log() { echo "$_round" >> "$WD/rotations"; magpie_rotate_log "$1" "$LOG_MAX_BYTES"; }
 sleep() {
@@ -116,7 +132,7 @@ CONTROLLER
     # 从巡检配置起一直运行到文件尾：保留生产初始化、helper 和 while/sleep。
     # 只去掉外层后台符号，让测试同步结束；不会执行前面的开机首次启动任务。
     awk '/^WATCH_INTERVAL=/ { inside = 1 }
-         inside { if ($0 == ") &") print ")"; else print }' "$SRC"
+         inside { if ($0 == ") &") print ")"; else print }' "$SRC" | sed 's|/proc/|$WD/proc/|g'
   } > "$WD/loop.sh"
 }
 
@@ -279,7 +295,7 @@ eq "$(count '^auto-start$' "$WD/verbs")" 9 '用户停止和手动恢复已运行
 eq "$(count '很快退出' "$WD/run/watchdog.log")" 7 '停止前后故障分开累计，恢复首次自动启动不误报快速退出'
 eq "$(count '重新拉起' "$WD/run/watchdog.log")" 2 '停止前后各记录一次新的启动尝试'
 eq "$(count '^270 --webonly$' "$WD/status-calls")" 1 '用户停止的第 5 轮仍刷新面板状态'
-eq "$(count '^5$\|^6$' "$WD/rotations")" 2 '用户停止的两轮仍执行日志维护'
+eq "$(count '^[56]$' "$WD/rotations")" 2 '用户停止的两轮仍执行日志维护'
 echo "     stop→恢复下一轮等待：$(col 3)"
 
 
@@ -353,6 +369,27 @@ for entry in run watchdog.log magpie.log.1; do
   if [ "$(cat "$WD/other/watchdog.log")" = fixture ] && [ ! -e "$WD/verbs" ]; then
     ok "$entry 链接不写目标且不触发自动启动"
   else bad "$entry 链接下仍有副作用"; fi
+done
+
+echo '== 13 OOM 修正仅针对仍可核验的同一实例'
+for oom_case in verified identity-unknown reuse-in-probe reuse-after-sample replace-proc-dir; do
+  build 1; put_elf
+  printf 'oom_case=%s\n' "$oom_case" > "$WD/before.sh"
+  cat >> "$WD/before.sh" <<'BEFORE'
+show_process 900000001 7
+printf '400\n' > "$WD/proc/900000001/oom_score_adj"
+[ "$oom_case" = verified ] || : > "$WD/$oom_case"
+BEFORE
+  run_loop
+  case "$oom_case" in
+    verified) expected=-1000 ;;
+    replace-proc-dir) expected=500 ;;
+    *) expected=400 ;;
+  esac
+  eq "$(cat "$WD/proc/900000001/oom_score_adj")" "$expected" "$oom_case：只为同一已核验主进程修正 OOM"
+  if [ "$oom_case" = replace-proc-dir ]; then
+    eq "$(cat "$WD/previous-proc/oom_score_adj" 2>/dev/null)" 400 '目录已变更时也不写旧目录'
+  fi
 done
 
 echo

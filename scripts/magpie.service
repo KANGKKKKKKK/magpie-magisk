@@ -356,18 +356,14 @@ refresh_lan_url() {
   return 0
 }
 
-# 进程防杀：root 起的进程默认已是 -1000，这里只做校验，
-# 若被外部改过（某些省电模块会重设）就改回来。
+# 与开机巡检共用带进程身份核验、不会重按 PID 打开写入路径的实现。
 pin_oom() {
-  _p="$1"
-  [ -n "$_p" ] && [ -d "/proc/$_p" ] || return 1
-  _cur=$(cat "/proc/$_p/oom_score_adj" 2>/dev/null)
-  [ "$_cur" = "-1000" ] && return 0
-  if echo -1000 > "/proc/$_p/oom_score_adj" 2>/dev/null; then
-    log Info "oom_score_adj $_cur -> -1000"
-  else
-    log Warn "无法设置 oom_score_adj (当前 $_cur)"
-  fi
+  command -v magpie_restore_serve_oom >/dev/null 2>&1 || return 0
+  _oom_previous=$(magpie_restore_serve_oom "$1" "$BIN")
+  case "$?:$_oom_previous" in
+    0:?*) log Info "oom_score_adj $_oom_previous -> -1000" ;;
+    2:*) log Warn '无法设置已核验主进程的 oom_score_adj' ;;
+  esac
 }
 
 

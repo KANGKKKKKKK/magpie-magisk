@@ -193,30 +193,6 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 (
   wlog() { echo "$(date +'%Y-%m-%d %H:%M:%S') $1" >> "$WATCH_LOG" 2>/dev/null; }
 
-  # stat 的 comm 可以包含空格和右括号；去掉最后一个 ") " 后，starttime 是第 20 项。
-  watchdog_starttime() (
-    case "$1" in ''|0|0*|*[!0-9]*) exit 1 ;; esac
-    _ws_stat=$(cat "/proc/$1/stat" 2>/dev/null) || exit 1
-    case "$_ws_stat" in "$1 ("*") "*) ;; *) exit 1 ;; esac
-    _ws_stat=${_ws_stat##*) }
-    set -f
-    # shellcheck disable=SC2086
-    set -- $_ws_stat
-    [ "$#" -ge 20 ] || exit 1
-    case "$1" in Z|X|x) exit 1 ;; esac
-    shift 19
-    case "$1" in ''|*[!0-9]*) exit 1 ;; esac
-    printf '%s\n' "$1"
-  )
-
-  watchdog_instance() (
-    _wi_start=$(watchdog_starttime "$1") || exit 1
-    # PID 枚举与 stat 读取之间也可能复用；在两次 starttime 之间重新核验归属。
-    magpie_pid_command "$1" serve "$MP/bin/magpie" >/dev/null 2>&1 || exit 1
-    [ "$_wi_start" = "$(watchdog_starttime "$1")" ] || exit 1
-    printf '%s:%s\n' "$1" "$_wi_start"
-  )
-
   watchdog_uptime() (
     _wu_now=$(cat /proc/uptime 2>/dev/null) || exit 1
     _wu_now=${_wu_now%% *}; _wu_now=${_wu_now%%.*}
@@ -315,10 +291,13 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
     # 只有同一 PID + starttime 持续被确认为本模块主进程，且单调时间已达阈值，
     # 才能清退避。新实例、读取失败或 unknown 都重新计时；不累加 sleep 时长。
-    if [ -n "$_pid" ] && _healthy_now_id=$(watchdog_instance "$_pid") &&
-       _healthy_now=$(watchdog_uptime); then
-      if [ "$_healthy_now_id" != "$_healthy_id" ] || [ "$_healthy_now" -lt "$_healthy_since" ]; then
-        _healthy_id=$_healthy_now_id; _healthy_since=$_healthy_now
+    _watch_instance=''
+    if [ -n "$_pid" ]; then
+      _watch_instance=$(magpie_serve_instance "$_pid" "$MP/bin/magpie") || _watch_instance=''
+    fi
+    if [ -n "$_watch_instance" ] && _healthy_now=$(watchdog_uptime); then
+      if [ "$_watch_instance" != "$_healthy_id" ] || [ "$_healthy_now" -lt "$_healthy_since" ]; then
+        _healthy_id=$_watch_instance; _healthy_since=$_healthy_now
       elif [ $((_healthy_now - _healthy_since)) -ge $((WATCH_INTERVAL * 3)) ]; then
         _fail=0; _recovering=0; _wait=$WATCH_INTERVAL
       fi
@@ -331,17 +310,16 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
     # 变了就刷新，免得用户照着旧地址连不上。
     # 只和上一轮比：以前拿启动时写的 lan.url 当基准，地址 A→B→A 时第二次变化被漏掉，
     # 描述会一直停在 B。首轮（_last_lan 未初始化）只记录，不重复刷新启动时已写好的描述。
-    if [ -n "$_pid" ]; then
+    if [ -n "$_watch_instance" ]; then
       _cur_lan=$(lan_ip) || _cur_lan=""
       if [ "${_lan_seen:-0}" = 1 ] && [ "$_cur_lan" != "$_last_lan" ]; then
         wlog "局域网地址 ${_last_lan:-无} -> ${_cur_lan:-无}"
         sh "$MODDIR/scripts/status.sh" >/dev/null 2>&1
       fi
       _last_lan=$_cur_lan; _lan_seen=1
-      # 某些省电模块会把 oom_score_adj 改回来；注释早就说要「改回来」，以前只在启动时做了一次。
-      _oom=$(cat "/proc/$_pid/oom_score_adj" 2>/dev/null)
-      if [ -n "$_oom" ] && [ "$_oom" != "-1000" ]; then
-        echo -1000 > "/proc/$_pid/oom_score_adj" 2>/dev/null && wlog "oom_score_adj $_oom -> -1000"
+      # 某些省电模块会重设防杀值。只给这轮已核验的同一进程实例恢复。
+      if _oom=$(magpie_restore_serve_oom "$_pid" "$MP/bin/magpie" "$_watch_instance") && [ -n "$_oom" ]; then
+        wlog "oom_score_adj $_oom -> -1000"
       fi
     fi
 

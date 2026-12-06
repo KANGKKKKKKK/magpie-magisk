@@ -1,18 +1,18 @@
 # 测试
 
 六套脚本都在临时目录运行，并用桩替代服务进程；不会操作真实运行的 magpie。
-当前文档计数为 1108 条断言（105 + 100 + 121 + 283 + 313 + 186），另有 470 条 JVM 用例（`ClassifyTest` 21、`TileStateTest` 28、`SelfCheckTest` 378、`ShellTest` 16、`SerialExecutorTest` 8、`FetchTest` 19）。
+当前文档计数为 1129 条断言（105 + 111 + 131 + 283 + 313 + 186），另有 470 条 JVM 用例（`ClassifyTest` 21、`TileStateTest` 28、`SelfCheckTest` 378、`ShellTest` 16、`SerialExecutorTest` 8、`FetchTest` 19）。
 
 - **桌面 Linux**：公共入口为 `sh tests/run-all.sh`；JVM 直接编译生产类，不再复制磁贴判定实现。计数描述当前套件，实际通过情况以对应运行记录为准。
-- **兼容 Shell**：本轮 `test-service` / `test-action` 在 Linux 的 dash、BusyBox ash、mksh 下分别均有 283 / 121 条断言通过；这是 Linux 下的兼容 Shell 回归，不是 Android 真机或全套集成通过声明。
+- **兼容 Shell**：早先的 `test-service` / `test-action` 分别有 283 / 121 条断言在 Linux 的 dash、BusyBox ash、mksh 下通过；不是当前版本的运行记录，也不是 Android 真机或全套集成通过声明。
 - **突变检验**：把安装器换回旧黑名单、把磁贴判据换回旧 `sed` 范围后，分别有 7 / 8 条断言失败；计数校验在「合计写错、分项仍对」时也会失败。这些用例不是只按新实现写的。
 - **真机 Android**：`test-lib`、`test-watchdog`、`test-service` 可在隔离环境直接运行，会选择可写临时目录。`test-install`、`test-action` 需能访问静态夹具服务，不在设备上生成夹具。此前一次 mksh + toybox 对前三套的实测依次为 108 / 13 / 20 条；这是历史结果，不代表当前版本已在 Android 上重跑。没有 `python3` 时，`test-lib` 不做 JSON 解析复验，并把夹具地址检查标为 `SKIP`；**SKIP 不等于 PASS**。
 
 | 套件 | 断言数 | 测什么 |
 | --- | --- | --- |
 | `test-install.sh` | 105 | 安装预检、二次确认时间窗口（正常、零、恰好边界、过期、未来）、下载、互斥及事务回退 |
-| `test-watchdog.sh` | 100 | 完整初始化、helpers 与循环；虚拟单调时钟、12 轮退避至 600 秒、同实例稳定恢复、unknown 中断及用户停止清除恢复序列 |
-| `test-action.sh` | 121 | `[执行]` 菜单：安装分支、退路一键启停、子命令、按键解析、两种界面模式、收尾关窗口、仅本机重试、控制器失败与外部浏览器交接、Nova 精确包名与前台误触保护、本体坏/缺时停止旧服务、unknown 失败关闭 |
+| `test-watchdog.sh` | 111 | 完整看门狗循环；虚拟单调时钟、退避与稳定恢复、unknown 或停止、OOM 修正前的实例和目录核验 |
+| `test-action.sh` | 131 | `[执行]` 菜单：安装、一键启停、子命令、仅本机重试、控制器和浏览器交接、Nova 前台保护、本体坏/缺时可停止旧服务但不可先改监听配置、unknown 失败关闭 |
 | `test-service.sh` | 283 | 配置语法错误回退、同端口拒绝、卸载失败路径清理 CLI 链接、版本缓存、进程清理、开机目录、配置路径、DNS 生成、状态输出与配置来源、看门狗等开机、服务脱离调用者会话、卸载/禁用门槛、已核验的面板地址、停止请求身份及原子发布/陈旧回收 |
 | `test-lib.sh` | 313 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置生成 |
 | `test-tile-check.sh` | 186 | 自查完成标记、主用户磁贴列表、命令失败、安装/服务/绘制/进程/cgroup 未知值与只读取数 |
