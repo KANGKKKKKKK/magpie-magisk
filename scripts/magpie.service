@@ -156,27 +156,118 @@ release_service_lock() {
   magpie_flock -u 9 2>/dev/null || :
   exec 9>&-
 }
-has_stop_request() {
-  for _r in "$RUN"/.stop-request.*; do
-    [ -e "$_r" ] || continue
-    _rp=${_r##*.}
-    case "$_rp" in ''|*[!0-9]*) continue ;; esac
-    if kill -0 "$_rp" 2>/dev/null; then return 0; fi
-    rm -f "$_r" 2>/dev/null
+# 0 = 活实例（输出 starttime）；1 = 已确认退出；2 = 无法核验。
+# 不用 kill -0 当身份。comm 可以含空格、换行和右括号，最后一个 ") " 后
+# 才是字段 3；不能直接 awk '{print $22}'。子 shell 的 $$ 仍指控制器，
+# 所以始终显式读取传入 PID，不用 cat /proc/self/stat（那是 cat 自己）。
+stop_request_starttime() (
+  _sr_pid=$1
+  case "$_sr_pid" in ''|0|0*|*[!0-9]*) exit 2 ;; esac
+  _sr_stat=$(cat "/proc/$_sr_pid/stat" 2>/dev/null) || {
+    # /proc 自己不可读时，路径不存在也不是已退出的证据。
+    [ -r "/proc/$$/stat" ] && [ ! -d "/proc/$_sr_pid" ] && exit 1
+    exit 2
+  }
+  case "$_sr_stat" in "$_sr_pid ("*') '*) ;; *) exit 2 ;; esac
+  _sr_stat=${_sr_stat##*) }
+  set -f
+  unset IFS  # 按默认空格 / tab / 换行分隔 stat 字段
+  # shellcheck disable=SC2086  # /proc 数字字段需要分词，已禁用通配符
+  set -- $_sr_stat
+  [ "$#" -ge 20 ] || exit 2
+  case "$1" in Z|X|x) exit 1 ;; [A-Za-z]) ;; *) exit 2 ;; esac
+  shift 19
+  case "$1" in ''|*[!0-9]*) exit 2 ;; esac
+  [ "${#1}" -le 20 ] || exit 2
+  printf '%s\n' "$1"
+)
+
+# 请求只接受一行、有界的 v1 记录；不 source，也不按 mtime 猜代次。
+# 0 = 同实例；1 = 确定陈旧；2 = 未知。旧空文件若 PID 仍活着无法证明
+# 所属代次，必须保留并报未知；PID 已退出则连旧/损坏记录也可安全回收。
+stop_request_state() (
+  _sr_file=$1; _sr_pid=${1##*.}
+  case "$_sr_pid" in ''|0|0*|*[!0-9]*) exit 2 ;; esac
+  [ "${#_sr_pid}" -le 10 ] || exit 2
+  _sr_valid=0; _sr_boot_now=''
+  if [ -f "$_sr_file" ] && [ ! -L "$_sr_file" ]; then
+    _sr_size=$(stat -c %s "$_sr_file" 2>/dev/null) || _sr_size=''
+    case "$_sr_size" in ''|*[!0-9]*) ;;
+      *)
+        if [ "$_sr_size" -le 160 ] &&
+           _sr_record=$(head -c 161 "$_sr_file" 2>/dev/null && printf '.'); then
+          # 尾部哨兵保留换行；字节数比对还会拒绝 shell 丢弃的 NUL。
+          _sr_record=${_sr_record%.}
+          _sr_line=${_sr_record%'
+'}
+          set -f
+          IFS=' '
+          # shellcheck disable=SC2086  # 有界字段；禁止 glob，不执行记录内容
+          set -- $_sr_line
+          if [ "$#" -eq 4 ]; then
+            _sr_boot=${2#boot=}; _sr_start=${4#start=}
+            case "$_sr_start" in ''|*[!0-9]*) ;;
+              *)
+                if [ "${#_sr_start}" -le 20 ] && magpie_valid_boot_id "$_sr_boot" &&
+                   [ "$_sr_record" = "v1 boot=$_sr_boot pid=$_sr_pid start=$_sr_start
+" ] && [ "$_sr_size" -eq "${#_sr_record}" ]; then
+                  _sr_valid=1
+                  _sr_boot_now=$(magpie_boot_id) || _sr_boot_now=''
+                  # 即使旧 PID 仍活着或 /proc 读失败，不同 boot 也已足够证明陈旧。
+                  [ -z "$_sr_boot_now" ] || [ "$_sr_boot_now" = "$_sr_boot" ] || exit 1
+                fi ;;
+            esac
+          fi
+        fi ;;
+    esac
+  fi
+  _sr_now=$(stop_request_starttime "$_sr_pid"); _sr_rc=$?
+  [ "$_sr_rc" -ne 1 ] || exit 1
+  [ "$_sr_rc" -eq 0 ] && [ "$_sr_valid" -eq 1 ] || exit 2
+  [ "$_sr_now" = "$_sr_start" ] || exit 1
+  [ -n "$_sr_boot_now" ] || exit 2
+  exit 0
+)
+
+# 发布和回收都在短意图锁内，避免检查旧文件后误删新发布的同名请求。
+# 10 专指完成扫描且没有请求；不能与 shell 重定向等错误的 1/2 混用。
+scan_stop_requests() (
+  _sr_pending=10
+  for _sr_path in "$RUN"/.stop-request.*; do
+    [ -e "$_sr_path" ] || [ -L "$_sr_path" ] || continue
+    stop_request_state "$_sr_path"
+    case "$?" in
+      0) _sr_pending=0 ;;
+      1) rm -f "$_sr_path" 2>/dev/null || {
+           log Warn "无法回收陈旧停止请求：$_sr_path；拒绝启动"
+           _sr_pending=0
+         } ;;
+      *) log Warn "无法核验停止请求：$_sr_path（旧格式、记录损坏或 /proc 不可读）；保留并拒绝启动"
+         _sr_pending=0 ;;
+    esac
   done
-  return 1
+  return "$_sr_pending"
+)
+
+has_stop_request() {
+  with_stop_intent_lock scan_stop_requests
+  _sr_scan_rc=$?
+  case "$_sr_scan_rc" in 0) return 0 ;; 10) return 1 ;; esac
+  log Warn "无法取得停止意图锁，拒绝启动"
+  return 0
 }
 # 单独的短锁串行化用户停止意图与显式启动清除。它不随服务生命周期持有，
 # 绝不拿着它等 FD 9：stop 在等主锁前就能发布意图。子 shell 自动关闭 FD 6。
 with_stop_intent_lock() (
-  magpie_pick_flock || exit 1
-  if [ -L "$INTENT_LOCK" ] || { [ -e "$INTENT_LOCK" ] && [ ! -f "$INTENT_LOCK" ]; }; then exit 1; fi
+  # 3 为显式锁失败；exec 打开失败可由 shell 返回 1/2，均不同于扫描完成的 10。
+  magpie_pick_flock || exit 3
+  if [ -L "$INTENT_LOCK" ] || { [ -e "$INTENT_LOCK" ] && [ ! -f "$INTENT_LOCK" ]; }; then exit 3; fi
   exec 6>>"$INTENT_LOCK"
   # shellcheck disable=SC3013  # Android ash/mksh 与 Linux dash 均支持 inode 比较
-  [ ! -L "$INTENT_LOCK" ] && [ "$INTENT_LOCK" -ef /proc/self/fd/6 ] || exit 1
+  [ ! -L "$INTENT_LOCK" ] && [ "$INTENT_LOCK" -ef /proc/self/fd/6 ] || exit 3
   _intent_wait=0
   until magpie_flock -n 6; do
-    [ "$_intent_wait" -lt 50 ] || exit 1
+    [ "$_intent_wait" -lt 50 ] || exit 3
     sleep 0.02
     _intent_wait=$((_intent_wait + 1))
   done
@@ -193,23 +284,49 @@ write_stop_intent() {
 }
 
 clear_manual_stop_intent() {
-  has_stop_request && return 2
-  rm -f "$USER_STOPPED"
+  # 已持有短锁，不能再次调用会拿锁的 has_stop_request。
+  scan_stop_requests
+  case "$?" in
+    10) rm -f "$USER_STOPPED" ;;
+    0) return 2 ;;
+    *) log Warn "停止请求扫描未完成，保留停止意图并拒绝启动"; return 3 ;;
+  esac
+}
+
+publish_stop_request() {
+  if [ -e "$STOP_REQUEST_FILE" ] || [ -L "$STOP_REQUEST_FILE" ]; then
+    stop_request_state "$STOP_REQUEST_FILE"
+    [ "$?" -eq 1 ] && rm -f "$STOP_REQUEST_FILE" || return 1
+  fi
+  # 同目录硬链接一次性发布完整记录，既不覆盖别人的文件，也没有空文件窗口。
+  ln "$STOP_REQUEST_TMP" "$STOP_REQUEST_FILE"
 }
 
 begin_stop_request() {
-  # 只属于当前命令；EXIT trap 会回收，自动启动绝不能删掉仍有效的请求。
-  STOP_REQUEST_FILE="$RUN/.stop-request.$$"
-  (umask 077; set -C; : > "$STOP_REQUEST_FILE") 2>/dev/null || {
-    STOP_REQUEST_FILE=''
-    log Error "无法发布停止请求"
+  if ! _sr_boot=$(magpie_boot_id) || ! _sr_start=$(stop_request_starttime "$$"); then
+    log Error "无法核验当前控制器的 boot ID / starttime，未发布停止请求"
     return 1
-  }
+  fi
+  STOP_REQUEST_FILE="$RUN/.stop-request.$$"
+  STOP_REQUEST_TMP=$(mktemp "$RUN/.stop-publish.XXXXXX") || return 1
+  if ! printf 'v1 boot=%s pid=%s start=%s\n' "$_sr_boot" "$$" "$_sr_start" > "$STOP_REQUEST_TMP" ||
+     ! with_stop_intent_lock publish_stop_request; then
+    log Error "无法发布停止请求（请检查是否缺少可用的 flock，或身份记录 / 意图锁异常）"
+    return 1
+  fi
 }
 
 end_stop_request() {
-  [ -z "$STOP_REQUEST_FILE" ] || rm -f "$STOP_REQUEST_FILE" 2>/dev/null || return 1
-  STOP_REQUEST_FILE=''
+  # trap 可能发生在发布成功与下一条赋值之间；用预先保存的临时 inode 识别
+  # 自己的请求。失败发布、已有同名文件或外部替换都不能让 EXIT 误删别人。
+  if [ -n "$STOP_REQUEST_TMP" ]; then
+    # shellcheck disable=SC3013
+    if [ ! -L "$STOP_REQUEST_FILE" ] && [ "$STOP_REQUEST_FILE" -ef "$STOP_REQUEST_TMP" ]; then
+      rm -f "$STOP_REQUEST_FILE" 2>/dev/null || return 1
+    fi
+    rm -f "$STOP_REQUEST_TMP" 2>/dev/null || return 1
+  fi
+  STOP_REQUEST_FILE=''; STOP_REQUEST_TMP=''
 }
 
 CA_BUNDLE="$magpie_path/data/certs/ca-bundle.crt"
@@ -479,7 +596,8 @@ start() {
     with_stop_intent_lock clear_manual_stop_intent
     _start_intent_rc=$?
     if [ "$_start_intent_rc" -ne 0 ]; then
-      [ "$_start_intent_rc" -ne 2 ] || log Info "收到停止请求，取消本次启动"
+      if [ "$_start_intent_rc" -eq 2 ]; then log Info "收到停止请求，取消本次启动"
+      else log Warn "无法清除停止意图，取消本次启动"; fi
       return "$_start_intent_rc"
     fi
   fi
@@ -631,20 +749,24 @@ sync_status() {
 }
 
 # 每条 start/stop 路径都可能建「停止意图」标记并拿启停锁。
-# 进程若在临界区里被信号打断（TERM/HUP/INT），只放锁、不清标记，
-# 会留下一个 .stop-request.<pid>：has_stop_request 发现它属于死进程时会顺手清掉，
-# 但下次 stop 完成前若又被信号打断，残留的标记可能把一次「较新的启动」误判成该取消。
-# 所以把「放锁 + 清自己那条停止标记」绑进同一个 trap，任何退出路径都会走到。
+# EXIT 只清自己发布的 inode；SIGKILL / 掉电残留则按 boot+PID+starttime
+# 回收，不把复用的 PID 当作仍在等待的 stop。临时文件不参与启动阻挡。
 STOP_REQUEST_FILE=""
+STOP_REQUEST_TMP=""
 cleanup_lifecycle() {
+  # mksh 在信号 trap 的 exit 触发 EXIT 时可能采用清理函数的最后退出码。
+  # 在任何清理动作前保存原码，并显式退出；也避免再次进入 EXIT trap。
+  _lifecycle_exit=$1
+  trap - EXIT
   release_service_lock
   end_stop_request || :
+  exit "$_lifecycle_exit"
 }
 
 # 信号处理只退出，由 EXIT 统一清理；绝不释放锁后继续临界区。
 # 必须先装 trap，再建停止标记或打开锁 FD。
 exec 9>&-  # 预留本脚本的 FD，不解锁调用者可能传入的同号 FD。
-trap cleanup_lifecycle EXIT
+trap 'cleanup_lifecycle "$?"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP

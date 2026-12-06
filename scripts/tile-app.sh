@@ -8,10 +8,10 @@
 TILE_PKG=com.ruin.magpie.tile
 TILE_APK_NAME=magpie-tile.apk
 
-# pm list 的包名参数是子串过滤。只认成功查询里完整的 package: 与 versionCode:
-# 字段，不把近似包名、数字前缀或命令失败前的部分输出当成「已是最新」。
+# 判断装好只查 User 0，安装和读回也必须使用同一用户，不能从全局存在推断。
+# 包名参数是子串过滤，只认成功查询里的完整包名与 versionCode 字段。
 tile_installed_code() {
-  _tile_list=$(pm list packages --show-versioncode "$TILE_PKG" 2>/dev/null) || return 1
+  _tile_list=$(pm list packages --show-versioncode --user 0 "$TILE_PKG" 2>/dev/null) || return 1
   printf '%s\n' "$_tile_list" | awk -v pkg="package:$TILE_PKG" '
     { sub(/\r$/, "") }
     $1 == pkg {
@@ -19,6 +19,29 @@ tile_installed_code() {
         sub(/^versionCode:/, "", $i); print $i; exit
       }
     }'
+}
+
+# 独立的防降级预查：不带 --user 才使用 AOSP 的 USER_ALL，遍历各用户；
+# --user 0 -u 是否跨用户还依赖 profile 等条件，不能当作全局查询。
+# 只采信本次成功查询可见的最高有效版本，查询失败/不支持或无有效行均未知；
+# 此结果绝不能证明 User 0 装好，也不保证提前发现所有全局状态或并发变化。
+tile_global_code() {
+  _tile_list=$(pm list packages --show-versioncode -u "$TILE_PKG" 2>/dev/null) || return 1
+  printf '%s\n' "$_tile_list" | LC_ALL=C awk -v pkg="package:$TILE_PKG" '
+    { sub(/\r$/, "") }
+    $1 == pkg {
+      for (i = 2; i <= NF; i++) if ($i ~ /^versionCode:[0-9]+$/) {
+        code = $i; sub(/^versionCode:/, "", code); sub(/^0+/, "", code)
+        if (code == "") code = "0"
+        # pm reports a signed longVersionCode. Compare decimal strings exactly,
+        # avoiding awk floating-point rounding of large versionCodeMajor values.
+        if (length(code) > 19 || (length(code) == 19 && "x" code > "x9223372036854775807")) continue
+        if (!seen || length(code) > length(max) ||
+            (length(code) == length(max) && "x" code > "x" max)) max = code
+        seen = 1
+      }
+    }
+    END { if (seen) print max }'
 }
 
 # Release 的 tile-version 应恰好一行正整数，不能从「1.2」拼出 12。
@@ -36,24 +59,39 @@ tile_pm_success() {
   printf '%s\n' "$_tile_reply" | awk '{ sub(/\r$/, "") } NF { ok = (NF == 1 && $1 == "Success") } END { exit !ok }'
 }
 
-# 安装/更新。$1 = 模块目录。返回 0 表示装好（或本来就够新）。
+# 安装/更新。$1 = 模块目录。仅由明确选装/补装路径调用；返回 0 必须确认
+# User 0 有不低于捆绑版本的安装，而不是其它用户有这个包或 pm 只打印 Success。
 tile_install() {
   _mod="$1"
   _apk="$_mod/$TILE_APK_NAME"
   [ -f "$_apk" ] || { echo "找不到 $_apk"; return 1; }
 
-  _want=$(tile_bundled_code "$_mod") || _want=
+  _want=$(tile_bundled_code "$_mod") || { echo 'tile-version 无效，无法验证 User 0 安装结果'; return 1; }
   _have=$(tile_installed_code) || _have=
-  if [ -n "$_have" ] && [ -n "$_want" ] && [ "$_have" -ge "$_want" ] 2>/dev/null; then
+  if [ -n "$_have" ] && [ "$_have" -ge "$_want" ] 2>/dev/null; then
     echo "已是最新（versionCode $_have）"
     return 0
   fi
 
-  # 查询不通不等于未安装。用户既已选装，仍可尝试 -r，但不要用 -d
-  # 放行未知降级；也不代用户授予任何权限。
-  if tile_pm_success install -r "$_apk"; then
-    echo "已安装 versionCode ${_want:-?}"
-    return 0
+  # User 0 可能单独卸载了共享包。独立预查若发现更高版本，就不尝试旧 APK；
+  # 不凭同名就 install-existing 一个未验证来源的包，也不把全局存在当安装成功。
+  # 返回未完成，由调用者保留 pending；同版则仍走捆绑 APK 的签名校验安装。
+  _known=$(tile_global_code) || _known=
+  if [ -n "$_known" ] && [ "$_known" -gt "$_want" ] 2>/dev/null; then
+    echo "全局查询发现 versionCode $_known 高于捆绑版本 $_want，未为 User 0 补装（不降级）"
+    return 1
+  fi
+
+  # 查询失败是未知，不当成「不存在」。兼容刷机期 pm 查询暂不可用的情况：
+  # 每次调用只尝试一次 -r --user 0，不带 -d/-g，不授予权限；pm 自身仍禁止降级。
+  # 即使命令退出 0 且末行 Success，也必须重新查询 User 0 才能宣告成功。
+  if tile_pm_success install -r --user 0 "$_apk"; then
+    _have=$(tile_installed_code) || _have=
+    if [ -n "$_have" ] && [ "$_have" -ge "$_want" ] 2>/dev/null; then
+      echo "已安装 versionCode $_have"
+      return 0
+    fi
+    echo '安装结果未确认（User 0 未读到达标版本）'
   fi
   return 1
 }

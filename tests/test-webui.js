@@ -268,6 +268,88 @@ test('an older clipboard rejection never overwrites a more recent copy', async (
   replies[0].reject(); await Promise.resolve(); assert.deepEqual(a.clipboard, []);
 });
 
+test('nullable running is an explicit unknown, clears old PID/candidates/copy, and does not echo diagnostics', () => {
+  const a = app({bridge: true}); a.request().reply(snapshot());
+  assert.match(a.text('barSub'), /PID 123/); assert.ok(a.buttons.every(b => !b.disabled));
+  a.tick(5000);
+  // Even a mixed-version snapshot retaining old values must not expose them when unknown.
+  a.request().reply(snapshot({running: null, configWarning: fixtureKey, diagnostic: fixtureKey}));
+  assert.equal(a.text('statusText'), '快照：状态未知'); assert.equal(a.ids.statusDot.className, 'dot');
+  noAddresses(a); assert.equal(a.text('tipApi'), ''); assert.match(a.text('barSub'), /采样/);
+  assert.doesNotMatch(a.text('barSub'), /test_only|PID/);
+  for (const b of a.buttons) b.click();
+  assert.deepEqual(a.clipboard, []); assert.deepEqual(a.opened, []);
+  // Boolean-only snapshots from older producers remain valid without a second state field.
+  for (const running of [false, true]) {
+    a.tick(5000); a.request().reply(snapshot({running}));
+    assert.equal(a.text('statusText'), running ? '快照：运行中' : '快照：已停止');
+  }
+});
+
+test('explicit process unknown still obeys sample freshness and configuration-error precedence', () => {
+  const a = app();
+  for (const [updatedEpoch, label] of [[epoch - 301, '快照已过期'], [undefined, '快照时间未知'],
+    [epoch + 600, '快照时间未知'], [epoch, '快照：状态未知']]) {
+    a.request().reply(snapshot({running: null, updatedEpoch}));
+    assert.equal(a.text('statusText'), label); noAddresses(a); a.tick(5000);
+  }
+  a.request().reply(snapshot({running: null, configError: '端口冲突'}));
+  assert.equal(a.text('statusText'), '快照：配置有误'); noAddresses(a);
+  a.tick(5000); a.request().reply(snapshot({running: 'unknown'}));
+  assert.match(a.text('statusText'), /读取失败/); noAddresses(a);
+});
+
+test('actual producer and real proc helper propagate all three states end-to-end', () => {
+  const result = spawnSync('python3', [path.join(__dirname, 'test-process-status.py'), '--snapshots'],
+    {cwd: root, timeout: 30000, encoding: 'utf8', env: {PATH: '/usr/bin:/bin'}});
+  assert.equal(result.status, 0, result.stderr); assert.equal(result.stderr, '');
+  const samples = JSON.parse(result.stdout);
+  assert.equal(samples.length, 12);
+  const stopped = ['no_process', 'nonserve_only'];
+  const running = ['running', 'unknown_then_main'];
+  for (const {scenario, snapshot: d} of samples) {
+    const a = app(); a.request().reply(snapshot()); // Start with real UI state to be invalidated.
+    a.tick(5000); a.request().reply(d);
+    const expected = running.includes(scenario) ? true : stopped.includes(scenario) ? false : null;
+    assert.equal(d.running, expected, scenario);
+    if (expected === null) {
+      assert.equal(a.text('statusText'), '快照：状态未知', scenario); noAddresses(a);
+      assert.doesNotMatch(a.text('barSub'), /PID|fixture-private/);
+      for (const key of ['pid', 'apiUrl', 'apiUrlRoot', 'webUrl', 'lanIp', 'lanApiUrl', 'lanWebUrl']) {
+        assert.equal(d[key], '', scenario + ':' + key);
+      }
+    } else {
+      assert.equal(a.text('statusText'), expected ? '快照：运行中' : '快照：已停止', scenario);
+      assert.equal(a.ids.copyApiUrl.disabled, false);
+      assert.equal(a.ids.copyWebUrl.disabled, !expected);
+      if (expected) assert.match(a.text('barSub'), /PID 42/);
+      else assert.doesNotMatch(a.text('barSub'), /PID/);
+    }
+  }
+});
+
+test('process unknown never bypasses P1 verification or disables a fresh controller retry', () => {
+  const a = app({bridge: true}); a.request().reply(snapshot({running: null, webUrl: login}));
+  noAddresses(a); assert.equal(a.ids.btnOpen.disabled, false); assert.equal(a.commands.length, 0);
+  for (const [code, out] of [[0, bare], [1, login]]) {
+    a.ids.btnOpen.click(); const c = a.command();
+    assert.equal(c.cmd, 'sh /data/adb/modules/magpie/scripts/magpie.service webui-url');
+    c.cb(code, out); assert.deepEqual(a.opened, []); assert.equal(a.ids.btnOpen.disabled, false);
+  }
+  a.ids.btnOpen.click(); a.command().cb(0, login);
+  assert.deepEqual(a.opened, [login]); assert.deepEqual(a.clipboard, []); assert.deepEqual(a.writes, []);
+  assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
+});
+
+test('late clipboard rejection after a producer unknown cannot copy the old candidate', async () => {
+  let deny;
+  const a = app({clipboard: {writeText() { return new Promise((_, reject) => { deny = reject; }); }}});
+  a.request().reply(snapshot()); a.ids.copyApiUrl.click();
+  a.tick(5000); a.request().reply(snapshot({running: null})); noAddresses(a);
+  deny(); await Promise.resolve(); assert.deepEqual(a.clipboard, []);
+  assert.doesNotMatch(a.text('toast'), /已复制/);
+});
+
 test('producer emits the legacy clock plus an absolute sample time, mode 0600 and no raw bad config', () => {
   const w = fs.mkdtempSync(path.join(os.tmpdir(), 'magpie-webui.'));
   try {

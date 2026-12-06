@@ -45,14 +45,8 @@ if [ -f "$_NETLIB" ]; then
   . "$_NETLIB"
 else
   lan_ip() { return 1; }
-  magpie_main_pid() {
-    for _p in $(pidof magpie 2>/dev/null); do
-      if tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -q -- ' serve'; then
-        echo "$_p"; return 0
-      fi
-    done
-    return 1
-  }
+  # 没有精确身份校验就只能报未知，不用模糊命令行匹配决定启停。
+  magpie_main_pid() { return 2; }
   magpie_running() { magpie_main_pid >/dev/null 2>&1; }
   addr_host() { case "$1" in \[*\]:*) _h=${1#\[}; echo "${_h%%\]*}" ;; *:*) echo "${1%:*}" ;; *) echo "$1" ;; esac; }
   addr_port() { case "$1" in \[*\]:*) _p=${1##*\]:} ;; *:*) _p=${1##*:} ;; *) return 1 ;; esac; case "$_p" in ''|*[!0-9]*) return 1 ;; esac; echo "$_p"; }
@@ -88,9 +82,17 @@ elif [ "$API_PORT" = "$WEB_PORT" ]; then
   ADDR_ERROR="网关与面板不能使用同一个端口 $API_PORT"
 fi
 
-# 只认 serve 主进程：MCP 子进程也叫 magpie，用 pidof 会误判
-is_running() { magpie_running; }
-
+# 只认 serve 主进程；三态必须看退出码，不能把空输出或探测失败当作停服。
+probe_action_state() {
+  _action_pid=$(magpie_main_pid 2>/dev/null)
+  case "$?:$_action_pid" in
+    0:*)
+      case "$_action_pid" in ''|0|0*|*[!0-9]*) ;; *) ACTION_STATE=running; return 0 ;; esac ;;
+    1:) ACTION_STATE=stopped; return 0 ;;
+  esac
+  ACTION_STATE=unknown
+  return 4
+}
 sync_status() {
   [ -f "$MODDIR/scripts/status.sh" ] && sh "$MODDIR/scripts/status.sh" >/dev/null 2>&1
 }
@@ -247,6 +249,11 @@ set_gateway() {
     echo "  配置文件 $CONF"
     return 1
   fi
+  # PID 探测失败不能由「端口已关闭」或配置匹配推导为已停止。
+  if ! probe_action_state; then
+    echo "无法确认服务进程状态，未修改监听配置或重启；不能确认目标已生效。"
+    return 4
+  fi
   read_runtime_listeners
   if gateway_target_matches "$_to"; then
     echo "监听配置已经匹配「$(gateway_actual)」。"
@@ -265,7 +272,7 @@ set_gateway() {
     echo "已写入监听配置目标「$(gateway_actual)」。"
   fi
 
-  if ! is_running; then
+  if [ "$ACTION_STATE" = stopped ]; then
     if [ "$RUNTIME_API:$RUNTIME_WEB" = closed:closed ]; then
       echo "未检测到服务进程，两个端口均未监听；配置待下次启动生效。"
       sync_status
@@ -275,6 +282,8 @@ set_gateway() {
     return 1
   fi
 
+  # 恢复菜单在本体缺失时仍可进入，切地址也不能绕过重启的就绪检查。
+  require_installation || return 1
   echo "正在重启，让新地址生效 ..."
   sh "$SERVICE" restart
   _restart_rc=$?
@@ -297,7 +306,14 @@ set_gateway() {
   return 1
 }
 
+require_installation() {
+  install_ready && return 0
+  echo "本体还没装好：先修复或安装本体；停止旧服务不受此检查限制。"
+  return 1
+}
+
 do_start() {
+  require_installation || return 1
   # 端口非法时不启动：让服务用默认端口跑起来，用户只会看到「已启动」然后连不上，
   # 比直接报错更难查。
   if [ -n "$ADDR_ERROR" ]; then
@@ -310,7 +326,7 @@ do_start() {
 }
 
 do_stop() { run_control stop; }
-do_restart() { run_control restart; }
+do_restart() { require_installation && run_control restart; }
 
 run_control() {
   case "$1" in
@@ -505,8 +521,12 @@ menu_body() {
   _cur=$(gateway_mode)
   echo
   echo "───────────  Magpie  ───────────"
-  if is_running; then echo " 状态  运行中"
-  else echo " 状态  已停止"; fi
+  probe_action_state || :
+  case "$ACTION_STATE" in
+    running) echo " 状态  运行中" ;;
+    stopped) echo " 状态  已停止" ;;
+    *) echo " 状态  未知（无法核验服务进程）" ;;
+  esac
   case "$_cur" in
     lan)
       echo " 警告  仅在可信局域网开启；公共/陌生 Wi-Fi 请用仅本机"
@@ -608,7 +628,11 @@ close_console() {
 
 # 读不到音量键时的退路：沿用老版的一键启停，别让人卡在这里
 legacy_toggle() {
-  if is_running; then
+  if ! probe_action_state; then
+    echo "无法确认服务状态，未执行一键启停。可显式调用 stop，由控制器核验后停止。"
+    return 4
+  fi
+  if [ "$ACTION_STATE" = running ]; then
     print_endpoints
     echo
     do_stop || return $?
@@ -622,21 +646,29 @@ legacy_toggle() {
 }
 
 menu() {
-  # 本体没就绪：[执行] 变成安装入口，不再是菜单
+  # 磁盘本体损坏/丢失不代表旧 serve 已退出，仍要保留停止入口。
   if ! install_ready; then
-    _st=$(sh "$MODDIR/scripts/install.sh" status 2>/dev/null | sed -n 's/^state=\([a-z]*\).*/\1/p')
-    case "$_st" in
-      broken) echo "Magpie 本体在，但跑不起来。" ;;
-      *)      echo "还没装 Magpie 本体。" ;;
-    esac
-    echo
-    # 无 --yes：第一次点按只打印方案，窗口内再点一次才真正下载
-    sh "$MODDIR/scripts/install.sh" install
-    # 安装器失败时必须把失败码传出去：吞掉它，管理器会把失败显示成成功
-    _rc=$?
-    echo
-    sync_status
-    exit "$_rc"
+    if ! probe_action_state; then
+      echo "本体未就绪且服务状态未知，未执行安装或一键启停。"
+      echo "可显式调用 stop，由控制器核验旧进程的身份与路径。"
+      return 4
+    fi
+    if [ "$ACTION_STATE" = running ]; then
+      echo "本体未就绪，但已核验旧服务仍在运行；仍可停止，启动/重启需先修复本体。"
+    else
+      _st=$(sh "$MODDIR/scripts/install.sh" status 2>/dev/null | sed -n 's/^state=\([a-z]*\).*/\1/p')
+      case "$_st" in
+        broken) echo "Magpie 本体在，但跑不起来。" ;;
+        *)      echo "还没装 Magpie 本体。" ;;
+      esac
+      echo
+      # 无 --yes：第一次点按只打印方案，窗口内再点一次才真正下载
+      sh "$MODDIR/scripts/install.sh" install
+      _rc=$?
+      echo
+      sync_status
+      exit "$_rc"
+    fi
   fi
 
   save_vol
@@ -720,7 +752,6 @@ case "$1" in
     exit $?
     ;;
   start|stop|restart)
-    install_ready || { echo "本体还没装好：先点模块的 [执行] 走一遍安装。"; exit 1; }
     "do_$1"
     exit $?
     ;;

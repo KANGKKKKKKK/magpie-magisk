@@ -75,9 +75,21 @@ class BootPolicyTest(unittest.TestCase):
 esac
 ''')
         self.stub("pm", '''case "$1" in
-  list|dump) exit 0 ;;
-  install) echo attempt >> "$FIX/attempts"
-           [ "$(wc -l < "$FIX/attempts")" -eq "${SUCCEED_ON:-0}" ] && echo Success ;;
+  list)
+    case "$*" in
+      'list packages --show-versioncode --user 0 com.ruin.magpie.tile'|'list packages --show-versioncode -u com.ruin.magpie.tile')
+        if [ -f "$FIX/tile-installed" ]; then
+          echo 'package:com.ruin.magpie.tile versionCode:1'
+        fi ;;
+      *) exit 2 ;;
+    esac ;;
+  dump) exit 0 ;;
+  install)
+    [ "$*" = "install -r --user 0 $MOD/magpie-tile.apk" ] || exit 2
+    echo attempt >> "$FIX/attempts"
+    [ "$(wc -l < "$FIX/attempts")" -eq "${SUCCEED_ON:-0}" ] || exit 1
+    : > "$FIX/tile-installed"
+    echo Success ;;
   disable) echo hidden >> "$FIX/hidden" ;;
   enable) echo visible >> "$FIX/visible" ;;
   *) exit 1 ;;
@@ -99,6 +111,8 @@ esac''')
     def stub(self, name, body):
         path = self.stubs / name
         path.write_text("#!/bin/sh\n" + body + "\n")
+        # Catch malformed generated shell before a fake PM error masks the cause.
+        subprocess.run(["sh", "-n", str(path)], check=True, capture_output=True)
         path.chmod(0o755)
 
     def harden(self, path):

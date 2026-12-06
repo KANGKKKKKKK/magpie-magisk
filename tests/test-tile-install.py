@@ -73,12 +73,61 @@ for arg in sys.argv[1:]:
         self.python_stub("pm", '''import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
-with (Path(os.environ['FX']) / 'pm-calls').open('a') as f: print(json.dumps(args), file=f)
+fx = Path(os.environ['FX'])
+with (fx / 'pm-calls').open('a') as f: print(json.dumps(args), file=f)
 verb = args[0].upper()
 if verb not in ('LIST', 'INSTALL', 'UNINSTALL'): sys.exit(90)
-sys.stdout.write(os.environ.get(verb, '' if verb == 'LIST' else 'Success\\n'))
-sys.stderr.write(os.environ.get(verb + '_ERR', ''))
-sys.exit(int(os.environ.get(verb + '_RC', 0)))
+state_file = fx / 'pm-state'
+state = json.loads(state_file.read_text()) if state_file.exists() else {
+    'user0': os.environ.get('USER0_CODE', ''),
+    'other': os.environ.get('OTHER_CODE', ''),
+    'retained': os.environ.get('RETAINED_CODE', ''),
+    'attempted': False,
+}
+user0 = '--user' in args and args[args.index('--user') + 1] == '0'
+if verb == 'LIST':
+    if user0:
+        codes = [state['user0']]
+        stage = 'READBACK' if state['attempted'] else 'LIST'
+        if '-u' in args:
+            # A full secondary user is NOT a User 0 profile. With no associated
+            # profile AOSP need not add MATCH_ANY_USER for --user 0 -u, so this
+            # scope can stay empty even when another full user has the package.
+            codes.append(os.environ.get('USER0_RETAINED_CODE', ''))
+            stage = 'USER0_UNINSTALLED'
+    elif '--user' not in args:
+        # Implicit USER_ALL enumerates each user. Preserve separate rows so the
+        # production parser, not this stub, must select the maximum valid code.
+        codes = [state['user0'], state['other']]
+        if '-u' in args:
+            codes.append(state['retained'])
+        stage = 'GLOBAL_LIST'
+    else:
+        sys.exit(90)
+    default = ''.join(f'package:com.ruin.magpie.tile versionCode:{c}\\n'
+                      for c in dict.fromkeys(codes) if c)
+    out = os.environ.get(stage, default)
+    err = os.environ.get(stage + '_ERR', '')
+    rc = int(os.environ.get(stage + '_RC', 0))
+else:
+    default, default_rc = 'Success\\n', 0
+    if verb == 'INSTALL':
+        wanted = (Path(os.environ['MODPATH']) / 'tile-version').read_text().strip()
+        known = max((int(state[k]) for k in ('user0', 'other', 'retained') if state[k]), default=0)
+        if known > int(wanted) and '-d' not in args:
+            default, default_rc = 'Failure [INSTALL_FAILED_VERSION_DOWNGRADE]\\n', 1
+    out = os.environ.get(verb, default)
+    err = os.environ.get(verb + '_ERR', '')
+    rc = int(os.environ.get(verb + '_RC', default_rc))
+    if verb == 'INSTALL':
+        state['attempted'] = True
+        lines = [s.strip() for s in out.splitlines() if s.strip()]
+        if user0 and rc == 0 and lines and lines[-1] == 'Success' and not os.environ.get('INSTALL_NO_EFFECT'):
+            state['user0'] = wanted
+        state_file.write_text(json.dumps(state))
+sys.stdout.write(out)
+sys.stderr.write(err)
+sys.exit(rc)
 ''')
         self.python_stub("getevent", '''import os, sys, time
 from pathlib import Path
@@ -131,12 +180,25 @@ if mode == 'noise':
     def pm_calls(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
-    def assert_install_only(self):
-        self.assertEqual(self.pm_calls(), [["list", "packages", "--show-versioncode", PKG],
-                                           ["install", "-r", str(self.apk)]])
+    def list_call(self, *options):
+        return ["list", "packages", "--show-versioncode", "--user", "0", *options, PKG]
+
+    def global_list_call(self):
+        return ["list", "packages", "--show-versioncode", "-u", PKG]
+
+    def assert_install_only(self, readback=True):
+        expected = [self.list_call(), self.global_list_call(),
+                    ["install", "-r", "--user", "0", str(self.apk)]]
+        if readback:
+            expected.append(self.list_call())
+        self.assertEqual(self.pm_calls(), expected)
+
+    def reset_pm(self):
+        self.calls.unlink(missing_ok=True)
+        (self.fx / "pm-state").unlink(missing_ok=True)
 
     def old_marker(self):
-        self.run_dir.mkdir(parents=True)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
         self.pending.write_text("old explicit intent\n")
 
     def test_noise_then_up_installs_once_and_clears_old_marker(self):
@@ -185,7 +247,7 @@ if mode == 'noise':
 
     def test_pm_fails_positive_choice_creates_private_regular_marker(self):
         out = self.flash(UP, INSTALL="Success\n", INSTALL_RC="1")
-        self.assert_install_only()
+        self.assert_install_only(readback=False)
         self.assertIn("已记为", out)
         self.assertNotIn("磁贴 App 已安装", out)
         st = self.pending.lstat()
@@ -272,16 +334,209 @@ if mode == 'noise':
         self.assert_install_only()
 
     def test_exact_current_or_newer_version_skips_pm_install(self):
-        self.old_marker()
-        out = self.flash(UP, LIST=f"package:{PKG} versionCode:200\r\n")
-        self.assertIn("磁贴 App 已安装", out)
-        self.assertEqual(self.pm_calls(), [["list", "packages", "--show-versioncode", PKG]])
-        self.assertFalse(self.pending.exists())
+        for code in ("2", "200"):
+            with self.subTest(code=code):
+                self.reset_pm()
+                self.old_marker()
+                out = self.flash(UP, LIST=f"package:{PKG} versionCode:{code}\r\n")
+                self.assertIn("磁贴 App 已安装", out)
+                self.assertEqual(self.pm_calls(), [self.list_call()])
+                self.assertFalse(self.pending.exists())
 
     def test_failed_list_does_not_accept_its_plausible_partial_output(self):
-        result = self.helper('tile_install "$MODPATH"', LIST=f"package:{PKG} versionCode:99\n", LIST_RC="9")
+        result = self.helper('tile_install "$MODPATH"', LIST=f"package:{PKG} versionCode:99\n",
+                             LIST_RC="9", GLOBAL_LIST_RC="9")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assert_install_only()  # explicitly selected, but no downgrade flag or permission grant
+        self.assert_install_only()  # one safe -r attempt; readback, not the initial failed list, succeeds
+
+    def test_installed_query_never_returns_another_users_version(self):
+        result = self.helper('tile_installed_code', OTHER_CODE="200")
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.assertEqual(self.pm_calls(), [self.list_call()])
+
+    def test_other_full_user_is_found_when_both_user0_scopes_are_empty(self):
+        # Independent fixture assertion: --user 0 -u is not an alias for USER_ALL.
+        for options in ((), ("-u",)):
+            result = self.shell("pm " + shlex.join(self.list_call(*options)), OTHER_CODE="200")
+            self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.reset_pm()
+        result = self.helper('tile_install "$MODPATH"', OTHER_CODE="200")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_global_query_selects_maximum_valid_code_of_exact_package(self):
+        rows = [f"package:{PKG}.debug versionCode:9999\n",
+                "package:comXruinXmagpieXtile versionCode:9998\n",
+                f"package:{PKG} versionCode:800junk\n",
+                f"package:{PKG} versionCode:9\n",
+                f"package:{PKG}\tversionCode:0000100\tuid:10123\r\n",
+                f"package:{PKG} versionCode:20\n"]
+        for ordered in (rows, list(reversed(rows))):
+            with self.subTest(reverse=ordered != rows):
+                self.reset_pm()
+                result = self.helper('tile_global_code', GLOBAL_LIST="".join(ordered))
+                self.assertEqual((result.returncode, result.stdout), (0, "100\n"))
+                self.assertEqual(self.pm_calls(), [self.global_list_call()])
+                self.reset_pm()
+                result = self.helper('tile_install "$MODPATH"', GLOBAL_LIST="".join(ordered))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_global_long_version_maximum_is_not_rounded_by_awk(self):
+        # pm reports longVersionCode, not just the manifest's low 32 bits.
+        rows = (f"package:{PKG} versionCode:9223372036854775806\n"
+                f"package:{PKG} versionCode:9223372036854775808\n"
+                f"package:{PKG} versionCode:9223372036854775807\n"
+                f"package:{PKG} versionCode:9223372036854775805\n")
+        result = self.helper('tile_global_code', GLOBAL_LIST=rows)
+        self.assertEqual((result.returncode, result.stdout), (0, "9223372036854775807\n"))
+        self.reset_pm()
+        result = self.helper('tile_install "$MODPATH"', GLOBAL_LIST=rows)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_global_query_with_no_valid_code_cannot_establish_installation(self):
+        rows = (f"package:{PKG}.debug versionCode:9\n"
+                f"package:{PKG} versionCode:2junk\n"
+                f"package:{PKG} versionCode:-2\n"
+                f"package:{PKG} versionCode:9223372036854775808\n"
+                f"package:{PKG} versionCode:2.0\n")
+        result = self.helper('tile_global_code', GLOBAL_LIST=rows)
+        self.assertEqual((result.returncode, result.stdout), (0, ""))
+        self.reset_pm()
+        result = self.helper('tile_install "$MODPATH"', GLOBAL_LIST=rows, INSTALL_NO_EFFECT="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("已安装", result.stdout)
+        self.assert_install_only()
+
+    def test_failed_global_query_discards_plausible_partial_output(self):
+        result = self.helper('tile_global_code', GLOBAL_LIST=f"package:{PKG} versionCode:200\n",
+                             GLOBAL_LIST_RC="9")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.pm_calls(), [self.global_list_call()])
+
+    def test_unsupported_or_failed_global_query_allows_only_verified_safe_attempt(self):
+        errors = ({"GLOBAL_LIST": "Error: Unknown option: -u\n", "GLOBAL_LIST_RC": "2"},
+                  {"GLOBAL_LIST": f"package:{PKG} versionCode:200\n", "GLOBAL_LIST_RC": "9"},
+                  {"GLOBAL_LIST": "", "GLOBAL_LIST_ERR": f"package:{PKG} versionCode:200\n"})
+        for error in errors:
+            for effect in (True, False):
+                with self.subTest(error=error, effect=effect):
+                    self.reset_pm()
+                    self.old_marker()
+                    out = self.flash(UP, INSTALL_NO_EFFECT="" if effect else "1", **error)
+                    self.assertEqual("磁贴 App 已安装" in out, effect)
+                    self.assertEqual(self.pending.exists(), not effect)
+                    self.assert_install_only()
+
+    def test_unknown_global_version_still_leaves_downgrade_rejection_to_pm(self):
+        self.old_marker()
+        out = self.flash(UP, OTHER_CODE="200", GLOBAL_LIST="", GLOBAL_LIST_RC="9")
+        self.assertNotIn("磁贴 App 已安装", out)
+        self.assertTrue(self.pending.exists())
+        self.assert_install_only(readback=False)  # simulated pm rejects -r without -d
+        self.assertEqual(json.loads((self.fx / "pm-state").read_text())["other"], "200")
+
+    def test_only_other_user_has_same_version_does_not_satisfy_user0(self):
+        self.old_marker()
+        out = self.flash(UP, OTHER_CODE="2", INSTALL="Failure [not installed for user 0]\n")
+        self.assertTrue(self.pending.exists())
+        self.assertNotIn("磁贴 App 已安装", out)
+        self.assert_install_only(readback=False)
+
+    def test_only_other_user_has_newer_version_never_installs_older_bundle(self):
+        self.old_marker()
+        out = self.flash(UP, OTHER_CODE="200")
+        self.assertTrue(self.pending.exists())
+        self.assertNotIn("磁贴 App 已安装", out)
+        self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+        self.reset_pm()
+        result = self.helper('tile_install "$MODPATH"', OTHER_CODE="200")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("已安装", result.stdout)
+        self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_same_version_for_other_user_is_restored_from_bundled_apk(self):
+        self.old_marker()
+        out = self.flash(UP, OTHER_CODE="2")
+        self.assertIn("磁贴 App 已安装", out)
+        self.assertFalse(self.pending.exists())
+        self.assert_install_only()  # no install-existing, -d, -g or cross-user install
+        self.assertEqual(json.loads((self.fx / "pm-state").read_text())["other"], "2")
+
+    def test_user0_uninstalled_retained_package_requires_real_verified_install(self):
+        for code in ("2", "200"):
+            with self.subTest(retained_code=code):
+                self.reset_pm()
+                result = self.helper('tile_install "$MODPATH"', RETAINED_CODE=code)
+                self.assertEqual(result.returncode == 0, code == "2", result.stdout)
+                if code == "2":
+                    self.assert_install_only()
+                else:
+                    self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_success_text_without_user0_install_keeps_pending(self):
+        self.old_marker()
+        out = self.flash(UP, OTHER_CODE="2", INSTALL_NO_EFFECT="1")
+        self.assertTrue(self.pending.exists())
+        self.assertNotIn("磁贴 App 已安装", out)
+        self.assert_install_only()
+        self.reset_pm()
+        result = self.helper('tile_install "$MODPATH"', OTHER_CODE="2", INSTALL_NO_EFFECT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("已安装", result.stdout)
+        self.assert_install_only()
+
+    def test_readback_must_succeed_and_meet_bundled_version(self):
+        cases = ({"READBACK": ""},
+                 {"READBACK": f"package:{PKG} versionCode:1\n"},
+                 {"READBACK": f"package:{PKG} versionCode:200\n", "READBACK_RC": "9"},
+                 {"READBACK": f"package:{PKG}.debug versionCode:200\n"})
+        for env in cases:
+            with self.subTest(env=env):
+                self.reset_pm()
+                result = self.helper('tile_install "$MODPATH"', **env)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("已安装", result.stdout)
+                self.assert_install_only()
+                self.reset_pm()
+                self.old_marker()
+                out = self.flash(UP, **env)
+                self.assertTrue(self.pending.exists())
+                self.assertNotIn("磁贴 App 已安装", out)
+
+    def test_failed_initial_queries_allow_only_one_non_downgrading_attempt(self):
+        for verified in (True, False):
+            with self.subTest(verified=verified):
+                self.reset_pm()
+                result = self.helper('tile_install "$MODPATH"', LIST_RC="9", GLOBAL_LIST_RC="9",
+                                     READBACK_RC="0" if verified else "9")
+                self.assertEqual(result.returncode == 0, verified, result.stdout)
+                self.assert_install_only()
+
+    def test_failed_user0_query_still_respects_known_newer_global_version(self):
+        result = self.helper('tile_install "$MODPATH"', LIST_RC="9", OTHER_CODE="200")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.pm_calls(), [self.list_call(), self.global_list_call()])
+
+    def test_newer_version_observed_after_install_is_not_downgraded(self):
+        result = self.helper('tile_install "$MODPATH"', READBACK=f"package:{PKG} versionCode:200\n")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("versionCode 200", result.stdout)
+        self.assert_install_only()
+
+    def test_invalid_or_missing_sidecar_does_not_install_unverifiable_version(self):
+        for raw in (None, "", "1.2\n", "2147483648\n"):
+            with self.subTest(raw=raw):
+                self.reset_pm()
+                if raw is None:
+                    self.version.unlink()
+                else:
+                    self.version.write_text(raw)
+                result = self.helper('tile_install "$MODPATH"')
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.pm_calls(), [])
 
     def test_version_sidecar_is_one_bounded_decimal_not_digit_scraping(self):
         for raw in ("1.2\n", "v2\n", "3extra", "2\n3\n", "2\n\n", "0\n", "2147483648\n", ""):
@@ -302,11 +557,11 @@ if mode == 'noise':
         for verb, func in (("INSTALL", 'tile_install "$MODPATH"'), ("UNINSTALL", "tile_uninstall")):
             for out, err, code, success in cases:
                 with self.subTest(verb=verb, out=out, err=err, code=code):
-                    self.calls.unlink(missing_ok=True)
+                    self.reset_pm()
                     result = self.helper(func, **{verb: out, verb + "_ERR": err, verb + "_RC": code})
                     self.assertEqual(result.returncode == 0, success)
                     if verb == "INSTALL":
-                        self.assert_install_only()
+                        self.assert_install_only(readback=success)
                         self.assertEqual("已安装" in result.stdout, success)
                     else:
                         self.assertEqual(self.pm_calls(), [["uninstall", PKG]])

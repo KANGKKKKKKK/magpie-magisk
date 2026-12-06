@@ -428,9 +428,24 @@ mkdir -p "$B/run"
 magpie_pick_flock || exit 1
 exec 7>>"$B/run/.service.flock"
 magpie_flock -n 7 || exit 1
+# 在原子发布系统调用前停车；此时完整身份只在临时 inode 上，不应出现空请求。
+stub_lib "ln() {
+  : > '$B/publish-ready'
+  while [ ! -f '$B/publish-go' ]; do sleep 0.02; done
+  command ln \"\$@\"
+}"
 sh "$B/scripts/magpie.service" stop 7>&- >"$B/stop.log" 2>&1 & _stop=$!
 KIDS="$KIDS $_stop"
+if wait_file "$B/publish-ready" && [ ! -e "$B/run/.stop-request.$_stop" ]; then
+  ok "停止身份原子发布前没有空请求可见"
+else bad "停止请求有半初始化窗口"; fi
+: > "$B/publish-go"
 wait_file "$B/run/.stop-request.$_stop" && wait_file "$B/run/.user_stopped" || bad "stop 未在锁等待前发布意图"
+_stop_start=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$_stop/stat")
+if [ "$(cat "$B/run/.stop-request.$_stop")" = "v1 boot=$(magpie_boot_id) pid=$_stop start=$_stop_start" ]; then
+  ok "子 shell 发布仍记录控制器 PID、starttime 与 boot ID"
+else bad "请求身份不是原控制器实例"; fi
+[ "$(stat -c %a "$B/run/.stop-request.$_stop")" = 600 ] && ok "停止请求权限为 600" || bad "停止身份文件权限过宽"
 [ -f "$B/run/.user_stopped" ] && ok "等待锁时已写入停止标记" || bad "停止意图被锁延迟"
 magpie_flock -u 7; exec 7>&-
 wait "$_stop"
@@ -508,21 +523,24 @@ wait "$_rp" 2>/dev/null; _rc=$?
 lock_available && ok "TERM 后内核锁可立即重取" || bad "TERM 后锁未释放"
 if ls "$B/run"/.stop-request.* >/dev/null 2>&1; then bad "信号中断后残留停止请求"; else ok "信号清理了停止请求"; fi
 
-echo "== 15 open/flock 半初始化窗口被 TERM 打断也不会留下锁"
-for _phase in before after; do
-  build
-  # 包裹真实生产 flock 转发函数，只在系统调用前/返回后精确注入信号。
-  sed -n '/^magpie_flock() {/,/^}/p' "$SRCDIR/scripts/lib.sh" | sed '1s/magpie_flock/kernel_flock/' >> "$B/scripts/lib.sh"
-  stub_lib "magpie_flock() {
-    if [ \"\$1\" = -n ] && [ \"$_phase\" = before ]; then kill -TERM \$\$; fi
-    kernel_flock \"\$@\"; _kernel_rc=\$?
-    if [ \"\$1\" = -n ] && [ \"$_phase\" = after ]; then kill -TERM \$\$; fi
-    return \"\$_kernel_rc\"
-  }"
-  stub_lib "magpie_main_pid() { : > \"$B/start-sentinel\"; return 1; }"
-  sh "$B/scripts/magpie.service" start >"$B/half.log" 2>&1; _rc=$?
-  [ "$_rc" -eq 143 ] && ok "$_phase flock 窗口 TERM 返回 143" || bad "$_phase 窗口未被信号中止：$_rc"
-  lock_available && [ ! -f "$B/start-sentinel" ] && ok "$_phase 半初始化无死锁且未进入 start" || bad "$_phase 半初始化遗留锁或继续运行"
+echo "== 15 open/flock 半初始化窗口被信号打断也不会留下锁或吞退出码"
+for _signal in TERM HUP INT; do
+  case "$_signal" in TERM) _signal_rc=143 ;; HUP) _signal_rc=129 ;; INT) _signal_rc=130 ;; esac
+  for _phase in before after; do
+    build
+    # 包裹真实生产 flock 转发函数，只在系统调用前/返回后精确注入信号。
+    sed -n '/^magpie_flock() {/,/^}/p' "$SRCDIR/scripts/lib.sh" | sed '1s/magpie_flock/kernel_flock/' >> "$B/scripts/lib.sh"
+    stub_lib "magpie_flock() {
+      if [ \"\$1\" = -n ] && [ \"$_phase\" = before ]; then kill -$_signal \$\$; fi
+      kernel_flock \"\$@\"; _kernel_rc=\$?
+      if [ \"\$1\" = -n ] && [ \"$_phase\" = after ]; then kill -$_signal \$\$; fi
+      return \"\$_kernel_rc\"
+    }"
+    stub_lib "magpie_main_pid() { : > \"$B/start-sentinel\"; return 1; }"
+    sh "$B/scripts/magpie.service" start >"$B/half.log" 2>&1; _rc=$?
+    [ "$_rc" -eq "$_signal_rc" ] && ok "$_phase flock 窗口 $_signal 保留退出码 $_signal_rc" || bad "$_phase / $_signal 窗口未被信号中止：$_rc"
+    lock_available && [ ! -f "$B/start-sentinel" ] && ok "$_phase / $_signal 半初始化无死锁且未进入 start" || bad "$_phase / $_signal 半初始化遗留锁或继续运行"
+  done
 done
 
 echo "== 16 并发 start/stop：后来的 stop 不越过持锁 start"
@@ -772,6 +790,8 @@ build_proc_controller() {
   mkdir -p "$B/run" "$B/proc"
   sed "s#/proc/#$B/proc/#g" "$SRCDIR/scripts/lib.sh" > "$B/scripts/lib.sh"
   cat >> "$B/scripts/lib.sh" <<'MOCK'
+# 这里只替换服务候选 /proc；控制器身份仍读自己的真实 stat，boot 用固定夹具。
+magpie_boot_id() { echo 11111111-2222-3333-4444-555555555555; }
 pidof() {
   [ "$1" = magpie ] || return 1
   [ "${MOCK_PIDOF_RC:-0}" = 0 ] || return "$MOCK_PIDOF_RC"
@@ -1075,6 +1095,159 @@ sh "$B/scripts/status.sh" --webonly >/dev/null 2>&1
 grep -q '"version": "1.2.4"' "$B/webroot/status.json" && ok "本体更换后版本缓存失效" || bad "本体换了仍显示旧版本"
 
 reap
+
+echo "== 35 停止请求按完整实例核验，PID 重用与旧 boot 不再永久阻挡启动"
+# 全控制器的 start / auto-start 路径；只重定位请求的 /proc 读，锁仍是真 flock。
+# 服务身份桩固定为 running，因此成功路径也不会启动任何真实 daemon。
+build_request_controller() {
+  build
+  mkdir -p "$B/run/proc/41"
+  sed 's#"/proc/$_sr_pid#"$RUN/proc/$_sr_pid#g' "$B/scripts/magpie.service" > "$B/controller.tmp"
+  mv "$B/controller.tmp" "$B/scripts/magpie.service"
+  stub_lib 'magpie_boot_id() { echo 11111111-2222-3333-4444-555555555555; }
+magpie_main_pid() { echo 424242; }
+kill() { [ "$1" = -0 ] && [ -d "$RUN/proc/$2" ]; }'
+  # comm 刻意包含空格、换行和括号；第 22 字段不能用简单 awk 列号读取。
+  {
+    printf '41 (odd )\n (nested)) S'
+    _stat_field=4
+    while [ "$_stat_field" -le 21 ]; do printf ' 0'; _stat_field=$((_stat_field + 1)); done
+    printf ' 1234 0\n'
+  } > "$B/run/proc/41/stat"
+  _request="$B/run/.stop-request.41"
+  printf 'v1 boot=11111111-2222-3333-4444-555555555555 pid=41 start=1234\n' > "$_request"
+}
+for _entry in start auto-start; do
+  for _case in same reused other-boot other-boot-unreadable dead zombie legacy-dead malformed-dead \
+      legacy-live malformed pid-mismatch extra-line no-newline nul-record oversized stat-missing stat-malformed \
+      read-failed-live read-failed-dead boot-unreadable boot-unreadable-reused symlink fifo directory bad-name; do
+    build_request_controller
+    _expect=blocked
+    case "$_case" in
+      same) ;;
+      reused) sed 's/start=1234/start=5678/' "$_request" > "$B/record"; mv "$B/record" "$_request"; _expect=stale ;;
+      other-boot|other-boot-unreadable)
+        sed 's/555555555555/666666666666/' "$_request" > "$B/record"; mv "$B/record" "$_request"
+        [ "$_case" != other-boot-unreadable ] || rm "$B/run/proc/41/stat"
+        _expect=stale ;;
+      dead|legacy-dead|malformed-dead)
+        rm -rf "$B/run/proc/41"
+        case "$_case" in legacy-dead) : > "$_request" ;; malformed-dead) echo garbage > "$_request" ;; esac
+        _expect=stale ;;
+      zombie) sed 's/)) S/)) Z/' "$B/run/proc/41/stat" > "$B/stat"; mv "$B/stat" "$B/run/proc/41/stat"; _expect=stale ;;
+      legacy-live) : > "$_request" ;;
+      malformed) echo 'v1 invalid $(not-executed)' > "$_request" ;;
+      pid-mismatch) sed 's/pid=41/pid=42/' "$_request" > "$B/record"; mv "$B/record" "$_request" ;;
+      extra-line) printf '\n' >> "$_request" ;;
+      no-newline) printf '%s' "$(cat "$_request")" > "$B/record"; mv "$B/record" "$_request" ;;
+      nul-record) printf '%s\000\n' "$(cat "$_request")" > "$B/record"; mv "$B/record" "$_request" ;;
+      read-failed-live|read-failed-dead)
+        stub_lib 'head() { [ "${3:-}" != "$RUN/.stop-request.41" ] || return 1; command head "$@"; }'
+        if [ "$_case" = read-failed-dead ]; then rm -rf "$B/run/proc/41"; _expect=stale; fi ;;
+      oversized) _fill=0; while [ "$_fill" -lt 30 ]; do echo 'too much'; _fill=$((_fill + 1)); done >> "$_request" ;;
+      stat-missing) rm "$B/run/proc/41/stat" ;;
+      stat-malformed) echo '41 invalid stat' > "$B/run/proc/41/stat" ;;
+      boot-unreadable|boot-unreadable-reused)
+        stub_lib 'magpie_boot_id() { return 1; }'
+        if [ "$_case" = boot-unreadable-reused ]; then
+          sed 's/start=1234/start=5678/' "$_request" > "$B/record"; mv "$B/record" "$_request"; _expect=stale
+        fi ;;
+      symlink) mv "$_request" "$B/record"; ln -s "$B/record" "$_request" ;;
+      fifo) rm "$_request"; mkfifo "$_request" ;;
+      directory) rm "$_request"; mkdir "$_request" ;;
+      bad-name) mv "$_request" "$B/run/.stop-request.invalid"; _request="$B/run/.stop-request.invalid" ;;
+    esac
+    _out=$(sh "$B/scripts/magpie.service" "$_entry" 2>&1); _rc=$?
+    if [ "$_expect" = stale ]; then
+      [ "$_rc" -eq 0 ] && [ ! -e "$_request" ] && [ ! -L "$_request" ] &&
+        ok "$_entry / $_case 已知陈旧记录被回收，不阻挡启动" || bad "$_entry / $_case 未恢复：$_rc $_out"
+    elif [ "$_case" = same ]; then
+      [ "$_rc" -eq 2 ] && [ -f "$_request" ] &&
+        ok "$_entry / 同实例请求保留并优先于启动（复杂 comm）" || bad "$_entry 误删有效请求或解析 stat 失败：$_rc $_out"
+      if printf '%s' "$_out" | grep -q '无法核验停止请求'; then bad "复杂 comm 被当作未知"; else ok "$_entry 精确识别复杂 comm 的第 22 字段"; fi
+    else
+      [ "$_rc" -ne 0 ] && { [ -e "$_request" ] || [ -L "$_request" ]; } &&
+        printf '%s' "$_out" | grep -q '无法核验停止请求' &&
+        ok "$_entry / $_case 未知记录保留且明确失败关闭" || bad "$_entry / $_case 未知被忽略或误删：$_rc $_out"
+    fi
+  done
+  build_request_controller
+  mv "$B/run/.stop-request.41" "$B/run/.stop-publish.orphan"
+  _out=$(sh "$B/scripts/magpie.service" "$_entry" 2>&1); _rc=$?
+  [ "$_rc" -eq 0 ] && [ -f "$B/run/.stop-publish.orphan" ] &&
+    ok "$_entry 不把发布前中断的临时文件当作停止请求" || bad "$_entry 被半发布临时文件阻挡：$_rc $_out"
+done
+
+# 短意图锁失败不能被折叠成「没有停止请求」。
+for _entry in start auto-start; do
+  build_request_controller
+  rm "$B/run/.stop-request.41"
+  printf sentinel > "$B/outside"
+  ln -s "$B/outside" "$B/run/.stop-intent.flock"
+  _out=$(sh "$B/scripts/magpie.service" "$_entry" 2>&1); _rc=$?
+  [ "$_rc" -ne 0 ] && [ "$(cat "$B/outside")" = sentinel ] &&
+    ok "$_entry 意图锁不可用时失败关闭且不改链接目标" || bad "$_entry 意图锁失败仍放行：$_rc $_out"
+done
+
+echo "== 36 EXIT 只清自己发布的 inode，保留信号退出码及原持有者的锁"
+for _signal in TERM HUP; do
+  case "$_signal" in TERM) _signal_rc=143 ;; HUP) _signal_rc=129 ;; esac
+  build
+  mkdir -p "$B/run"
+  . "$SRCDIR/scripts/lib.sh"
+  magpie_pick_flock || exit 1
+  exec 7>>"$B/run/.service.flock"
+  magpie_flock -n 7 || exit 1
+  sh "$B/scripts/magpie.service" stop 7>&- >"$B/stop.log" 2>&1 & _stop=$!
+  KIDS="$KIDS $_stop"
+  wait_file "$B/run/.stop-request.$_stop" && wait_file "$B/run/.user_stopped" &&
+    wait_file "/proc/$_stop/fd/9" || bad "$_signal stop 未发布请求或未开始等待启停锁"
+  printf replacement > "$B/replacement"
+  mv "$B/replacement" "$B/run/.stop-request.$_stop"
+  kill -"$_signal" "$_stop"
+  wait "$_stop" 2>/dev/null; _rc=$?
+  [ "$_rc" -eq "$_signal_rc" ] && [ "$(cat "$B/run/.stop-request.$_stop" 2>/dev/null)" = replacement ] &&
+    ok "$_signal / EXIT 保留退出码 $_signal_rc 且不删除替换的请求 inode" || bad "$_signal EXIT 误删替换文件或吞退出码：$_rc"
+  if ls "$B/run"/.stop-publish.* >/dev/null 2>&1; then bad "$_signal EXIT 遗留自己的发布临时文件"; else ok "$_signal EXIT 清理自己的发布临时文件"; fi
+  if lock_available; then bad "$_signal 等待者解锁了原持有者"; else ok "$_signal 替换请求场景也保留原持有者的服务锁"; fi
+  magpie_flock -u 7; exec 7>&-
+  reap
+done
+
+echo "== 37 意图锁实际 open 失败，不能与扫描完成且无请求混为一谈"
+for _entry in auto-start start; do
+  build_request_controller
+  rm "$B/run/.stop-request.41"
+  # 只替换锁路径，父目录故意不存在。通过所有 symlink / 类型预查后，
+  # 由 shell 的实际 open(2) 触发 ENOENT，而不是提前预查拒绝或 stub 返回失败。
+  sed 's#^INTENT_LOCK=.*#INTENT_LOCK="$RUN/missing-parent/.stop-intent.flock"#' \
+    "$B/scripts/magpie.service" > "$B/controller.tmp"
+  mv "$B/controller.tmp" "$B/scripts/magpie.service"
+  # 旧 boot 标记不阻挡 auto-start，但任何失败都不可误清它。
+  printf 'boot=11111111-2222-3333-4444-666666666666\n' > "$B/run/.user_stopped"
+  cp "$B/run/.user_stopped" "$B/intent.before"
+  _out=$(sh "$B/scripts/magpie.service" "$_entry" 2>&1); _rc=$?
+  [ "$_rc" -ne 0 ] && [ ! -e "$B/run/missing-parent" ] && [ ! -e "$B/run/magpie.pid" ] &&
+    printf '%s' "$_out" | grep -Fq "$B/run/missing-parent/.stop-intent.flock" &&
+    ok "$_entry 实际打开锁失败被拒绝，未报告运行成功" || bad "$_entry 打开失败仍放行或未触及 open：$_rc $_out"
+  cmp -s "$B/run/.user_stopped" "$B/intent.before" && lock_available &&
+    ok "$_entry open 错误保留停止意图并释放本次持有的启停锁" || bad "$_entry open 错误后的意图或锁状态错误"
+done
+# 手动清标记同样只接受扫描完成的专用返回码，不把扫描器 1/2 当成「无请求」。
+for _scan_rc in 1 2; do
+  build
+  mkdir -p "$B/run"
+  printf sentinel > "$B/run/.user_stopped"
+  {
+    extract_service clear_manual_stop_intent
+    printf 'USER_STOPPED="%s/run/.user_stopped"\n' "$B"
+    printf 'scan_stop_requests() { return %s; }\n' "$_scan_rc"
+    printf 'log() { echo "$*"; }\nclear_manual_stop_intent\n'
+  } > "$B/clear-intent.sh"
+  _out=$(sh "$B/clear-intent.sh" 2>&1); _rc=$?
+  [ "$_rc" -eq 3 ] && [ "$(cat "$B/run/.user_stopped" 2>/dev/null)" = sentinel ] &&
+    ok "扫描器返回 $_scan_rc 时不清手动停止意图" || bad "扫描器错误 $_scan_rc 被当成无请求：$_rc $_out"
+done
 
 echo
 echo "结果： PASS $PASS ， FAIL $FAIL"

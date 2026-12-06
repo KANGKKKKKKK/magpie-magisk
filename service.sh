@@ -193,10 +193,52 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 (
   wlog() { echo "$(date +'%Y-%m-%d %H:%M:%S') $1" >> "$WATCH_LOG" 2>/dev/null; }
 
+  # stat 的 comm 可以包含空格和右括号；去掉最后一个 ") " 后，starttime 是第 20 项。
+  watchdog_starttime() (
+    case "$1" in ''|0|0*|*[!0-9]*) exit 1 ;; esac
+    _ws_stat=$(cat "/proc/$1/stat" 2>/dev/null) || exit 1
+    case "$_ws_stat" in "$1 ("*") "*) ;; *) exit 1 ;; esac
+    _ws_stat=${_ws_stat##*) }
+    set -f
+    # shellcheck disable=SC2086
+    set -- $_ws_stat
+    [ "$#" -ge 20 ] || exit 1
+    case "$1" in Z|X|x) exit 1 ;; esac
+    shift 19
+    case "$1" in ''|*[!0-9]*) exit 1 ;; esac
+    printf '%s\n' "$1"
+  )
+
+  watchdog_instance() (
+    _wi_start=$(watchdog_starttime "$1") || exit 1
+    # PID 枚举与 stat 读取之间也可能复用；在两次 starttime 之间重新核验归属。
+    magpie_pid_command "$1" serve "$MP/bin/magpie" >/dev/null 2>&1 || exit 1
+    [ "$_wi_start" = "$(watchdog_starttime "$1")" ] || exit 1
+    printf '%s:%s\n' "$1" "$_wi_start"
+  )
+
+  watchdog_uptime() (
+    _wu_now=$(cat /proc/uptime 2>/dev/null) || exit 1
+    _wu_now=${_wu_now%% *}; _wu_now=${_wu_now%%.*}
+    case "$_wu_now" in ''|*[!0-9]*) exit 1 ;; esac
+    printf '%s\n' "$_wu_now"
+  )
+
+  watchdog_backoff() {
+    _fail=$((_fail + 1))
+    _wait=$WATCH_INTERVAL; _i=1
+    while [ "$_i" -lt "$_fail" ] && [ "$_wait" -lt 600 ]; do
+      _wait=$((_wait * 2)); _i=$((_i + 1))
+    done
+    [ "$_wait" -le 600 ] || _wait=600
+  }
+
   _last_lan=""
-  _wait=$WATCH_INTERVAL   # 下一轮睡多久；失败时退避，成功即复位
+  _wait=$WATCH_INTERVAL   # 下一轮睡多久；失败时退避，确认稳定运行后复位
   _miss_logged=0    # 本体缺失只记一次，不刷日志
   _fail=0           # 连续拉起失败次数
+  _recovering=0     # 已成功尝试启动，但还没有观察到持续健康运行
+  _healthy_id=""; _healthy_since=0
   _tick=0           # 面板状态刷新计数
 
   # 与上面的首次拉起用同一段等待：不让看门狗在开机过程中抢先 start
@@ -205,9 +247,7 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
   while :; do
     sleep "$_wait"
-    #<<< WATCHDOG-BODY（这行之后是循环体；tests/test-watchdog.sh 按标记抽取。
-    #    sleep 留在标记外面：测试里 _wait 会按退避序列涨到几百秒，
-    #    真睡下去会把测试拖成全量几分钟。）
+    #<<< WATCHDOG-BODY（测试运行下方真实逻辑，并用虚拟 sleep 按 _wait 推进时钟。）
     _wait=$WATCH_INTERVAL
 
     boot_module_active || exit 0
@@ -217,6 +257,7 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
     # 本体不在或不可执行：跳过这一轮，别每轮都撞墙刷日志
     if ! magpie_bin_usable "$MP/bin/magpie"; then
+      _healthy_id=""
       if [ "$_miss_logged" = "0" ]; then
         wlog "本体未安装或不可用（$MP/bin/magpie），暂停重启尝试"
         wlog "  装好用 sh $MODDIR/scripts/install.sh install --yes，或在管理器点 [执行]"
@@ -229,46 +270,60 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
     if [ "$_miss_logged" = "1" ]; then
       wlog "本体已就位，恢复巡检"
       _miss_logged=0
-      _fail=0
+      _fail=0; _recovering=0
     fi
 
     # 这是节流预判，不是启动授权；最终判断始终由控制器持锁重做。
     # 每轮只枚举一次进程：magpie_main_pid 对每个同名进程都要读 /proc，很贵。
-    _pid=$(magpie_main_pid 2>/dev/null) || _pid=""
-    if [ -z "$_pid" ] && ! magpie_stop_intent_current "$MP/run/.user_stopped"; then
+    _pid=$(magpie_main_pid 2>/dev/null)
+    _probe_rc=$?
+    case "$_probe_rc:$_pid" in
+      0:*) case "$_pid" in ''|0|0*|*[!0-9]*) _probe_rc=2; _pid="" ;; esac ;;
+      1:) ;;
+      *) _probe_rc=2; _pid="" ;;
+    esac
+    # unknown 既不证明停止，也不能接续健康观察窗口。
+    [ "$_probe_rc" -eq 0 ] || _healthy_id=""
+    if [ "$_probe_rc" -eq 1 ] && magpie_stop_intent_current "$MP/run/.user_stopped"; then
+      # 与控制器 rc2 一致：明确的用户停止结束本轮恢复，不把旧故障带到手动恢复后。
+      # 不 continue，下面的面板刷新和日志维护仍须执行。
+      _fail=0; _recovering=0
+      _healthy_id=""; _healthy_since=0
+    elif [ "$_probe_rc" -eq 1 ]; then
       sh "$MODDIR/scripts/magpie.service" auto-start >>"$WATCH_LOG" 2>&1
       _watch_start_rc=$?
       if [ "$_watch_start_rc" -eq 0 ]; then
         _pid=$(magpie_main_pid 2>/dev/null) || _pid=""
-        _now=$(date +%s)
-        # 刚拉起又没了：多半起来就崩（端口冲突、配置错误），按失败退避，
-        # 不能每 30 秒把 100 MB 的本体再拉一遍。
-        if [ -n "${_last_start:-}" ] && [ $((_now - _last_start)) -lt $((WATCH_INTERVAL * 3)) ]; then
-          _fail=$((_fail + 1))
-          _wait=$WATCH_INTERVAL; _i=1
-          while [ "$_i" -lt "$_fail" ] && [ "$_wait" -lt 600 ]; do _wait=$((_wait * 2)); _i=$((_i + 1)); done
-          [ "$_wait" -gt 600 ] && _wait=600
+        # 上一次成功尝试后仍未观察到稳定存活就又需要启动：继续退避。
+        # 两次尝试的间隔包含自己的退避，绝不能用它来证明进程曾健康运行。
+        if [ "$_recovering" -eq 1 ]; then
+          watchdog_backoff
           wlog "magpie 拉起后很快退出（连续 $_fail 次），$_wait 秒后再试；详见 $MP/run/magpie.log"
         else
-          _fail=0
           wlog "magpie 未运行, 已尝试重新拉起"
         fi
-        _last_start=$_now
+        _recovering=1
       elif [ "$_watch_start_rc" -eq 2 ]; then
         # 用户停止，不是启动故障；不刷失败日志、不增加退避。
-        _fail=0
+        _fail=0; _recovering=0
+        _healthy_id=""; _healthy_since=0
       else
-        # 拉起失败时指数退避，最长 10 分钟一次，避免一直刷日志
-        _fail=$((_fail + 1))
-        _wait=$WATCH_INTERVAL
-        _i=1
-        while [ "$_i" -lt "$_fail" ] && [ "$_wait" -lt 600 ]; do
-          _wait=$((_wait * 2))
-          _i=$((_i + 1))
-        done
-        [ "$_wait" -gt 600 ] && _wait=600
+        watchdog_backoff
         wlog "拉起失败（连续 $_fail 次），$_wait 秒后再试"
       fi
+    fi
+
+    # 只有同一 PID + starttime 持续被确认为本模块主进程，且单调时间已达阈值，
+    # 才能清退避。新实例、读取失败或 unknown 都重新计时；不累加 sleep 时长。
+    if [ -n "$_pid" ] && _healthy_now_id=$(watchdog_instance "$_pid") &&
+       _healthy_now=$(watchdog_uptime); then
+      if [ "$_healthy_now_id" != "$_healthy_id" ] || [ "$_healthy_now" -lt "$_healthy_since" ]; then
+        _healthy_id=$_healthy_now_id; _healthy_since=$_healthy_now
+      elif [ $((_healthy_now - _healthy_since)) -ge $((WATCH_INTERVAL * 3)) ]; then
+        _fail=0; _recovering=0; _wait=$WATCH_INTERVAL
+      fi
+    else
+      _healthy_id=""
     fi
 
     # 服务在跑时盯住局域网地址：WiFi 重连、热点开关、切飞行模式

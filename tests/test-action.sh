@@ -10,7 +10,7 @@
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC="$HERE/.."
+SRC=${TEST_SRC_DIR:-$HERE/..}
 SRV=${TEST_SRV:-}
 # 临时目录：Android 上没有 /tmp，退到 TMPDIR 或 /data/local/tmp
 if [ -d /tmp ] && [ -w /tmp ]; then
@@ -38,7 +38,7 @@ make_fake_binary() {
   chmod 755 "$B/bin/magpie"
 }
 
-# $1 = ready | missing ；$2 = running | stopped ；$3 = lan | local
+# $1 = ready | missing ；$2 = running | stopped | unknown ；$3 = lan | local
 build() {
   rm -rf "$B"; mkdir -p "$B/scripts" "$B/bin"
   # 整行替换，不匹配具体写法：配置行以后怎么改都不会让沙箱失联
@@ -62,6 +62,8 @@ build() {
   # 进程判定改桩：真实 magpie 还在跑，别让它影响结果
   if [ "$2" = "running" ]; then
     printf '\nmagpie_main_pid() { echo 1; }\nmagpie_running() { return 0; }\nmagpie_all_pids() { echo 1; }\n' >> "$B/scripts/lib.sh"
+  elif [ "$2" = unknown ]; then
+    printf '\nmagpie_main_pid() { return 2; }\nmagpie_running() { return 2; }\nmagpie_all_pids() { return 2; }\n' >> "$B/scripts/lib.sh"
   else
     printf '\nmagpie_main_pid() { return 1; }\nmagpie_running() { return 1; }\nmagpie_all_pids() { :; }\n' >> "$B/scripts/lib.sh"
   fi
@@ -317,7 +319,7 @@ done
 # 跑真实 menu / fg_pkg / run_item，只替换音量、系统焦点和服务等外部依赖。
 # 从默认第 2 项按三次音量下，再按音量上，最后超时退出；不接触真实按键。
 run_start_menu() {
-  TEST_MENU_BASE="$B" TEST_FG_PKG="$1" MAGPIE_ACTION_NOTTY=1 PATH="$B:$PATH" sh -c '
+  TEST_MENU_BASE="$B" TEST_FG_PKG="$1" TEST_MENU_TARGET="${2:-5}" MAGPIE_ACTION_NOTTY=1 PATH="$B:$PATH" sh -c '
     cd "$TEST_MENU_BASE" || exit 1
     unset MAGPIE_ACTION_TTY
     MAGPIE_ACTION_LIB=1 . ./action.sh
@@ -330,11 +332,9 @@ run_start_menu() {
     _test_key_step=0
     read_key() {
       _test_key_step=$((_test_key_step + 1))
-      case "$_test_key_step" in
-        1|2|3) KEYLAST=down ;;
-        4) KEYLAST=up ;;
-        *) KEYLAST=timeout ;;
-      esac
+      if [ "$_test_key_step" -le "$((TEST_MENU_TARGET - 2))" ]; then KEYLAST=down
+      elif [ "$_test_key_step" -eq "$((TEST_MENU_TARGET - 1))" ]; then KEYLAST=up
+      else KEYLAST=timeout; fi
     }
     menu
   '
@@ -380,6 +380,140 @@ for _pkg in com.sukisu.nova com.sukisu.nova.pr; do
   else
     bad "$_pkg 前台收尾异常：$rc $out"
   fi
+done
+
+run_no_keys_menu() {
+  TEST_MENU_BASE="$B" PATH="$B:$PATH" sh -c '
+    cd "$TEST_MENU_BASE" || exit 1
+    MAGPIE_ACTION_LIB=1 . ./action.sh
+    save_vol() { :; }; restore_vol() { :; }
+    keys_available() { return 1; }
+    menu
+  '
+}
+
+echo "== 21 磁盘本体 missing / broken 不能挡住停止旧服务"
+for _disk in missing broken; do
+  build missing running
+  if [ "$_disk" = broken ]; then printf 'not a binary\n' > "$B/bin/magpie"; chmod 755 "$B/bin/magpie"; fi
+  out=$(run stop 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && grep -qx 'STUB service stop' "$B/calls.log" &&
+    ok "$_disk 直接 stop 仍交给控制器" || bad "$_disk stop 被本体检查拦住：$rc $out"
+  out=$(TEST_STOP_RC=7 run stop 2>&1); rc=$?
+  [ "$rc" -eq 7 ] && has "$out" '未确认' &&
+    ok "$_disk stop 保留控制器失败码" || bad "$_disk stop 隐藏了控制器失败：$rc $out"
+  : > "$B/calls.log"
+  for _verb in start restart; do
+    out=$(run "$_verb" 2>&1); rc=$?
+    [ "$rc" -ne 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '本体还没装好' &&
+      ok "$_disk $_verb 仍要求可用本体" || bad "$_disk $_verb 绕过就绪检查：$rc $out"
+  done
+  out=$(TEST_STOP_RC=7 run_no_keys_menu 2>&1); rc=$?
+  [ "$rc" -eq 7 ] && grep -qx 'STUB service stop' "$B/calls.log" && ! has "$out" '确认后才会下载' &&
+    ok "$_disk 仍在运行时无按键退路可停止，不进入安装" || bad "$_disk 退路隐藏了停止入口：$rc $out"
+  : > "$B/calls.log"
+  out=$(run_start_menu com.sukisu.nova 4 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && grep -qx 'STUB service stop' "$B/calls.log" && ! has "$out" '确认后才会下载' &&
+    ok "$_disk 真实菜单仍能选择停止旧服务" || bad "$_disk 菜单隐藏了停止入口：$rc $out"
+  : > "$B/calls.log"
+  out=$(run_start_menu com.sukisu.nova 5 2>&1)
+  [ ! -s "$B/calls.log" ] && has "$out" '本体还没装好' &&
+    ok "$_disk 菜单的启动仍被就绪检查拦下" || bad "$_disk 菜单绕过启动闸门：$out"
+  out=$(run lan 2>&1); rc=$?
+  [ "$rc" -ne 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '本体还没装好' &&
+    ok "$_disk 切网关也不能绕过重启就绪检查" || bad "$_disk 切网关先停了不可重启的服务：$rc $out"
+done
+
+echo "== 22 菜单与一键退路必须按 PID 探测的真实三态处理"
+for _sample in unreadable output-on-error empty-success invalid-success payload-on-stopped; do
+  build ready unknown
+  case "$_sample" in
+    unreadable) _pid_rc=2; _pid_output='' ;;
+    output-on-error) _pid_rc=2; _pid_output=4242 ;;
+    empty-success) _pid_rc=0; _pid_output='' ;;
+    invalid-success) _pid_rc=0; _pid_output=garbled ;;
+    payload-on-stopped) _pid_rc=1; _pid_output=4242 ;;
+  esac
+  printf '\nmagpie_main_pid() { printf "%%s" "%s"; return %s; }\n' "$_pid_output" "$_pid_rc" >> "$B/scripts/lib.sh"
+  out=$(PATH="$B:$PATH" sh -c "cd '$B'; MAGPIE_ACTION_LIB=1 . ./action.sh; menu_body" 2>&1)
+  has "$out" '状态  未知' && ! has "$out" '状态  已停止' && ! has "$out" '状态  运行中' &&
+    ok "$_sample 菜单如实显示未知" || bad "$_sample 菜单误报服务状态：$out"
+  out=$(PATH="$B:$PATH" sh -c "cd '$B'; MAGPIE_ACTION_LIB=1 . ./action.sh; legacy_toggle" 2>&1); rc=$?
+  [ "$rc" -eq 4 ] && [ ! -s "$B/calls.log" ] && has "$out" '未执行一键启停' &&
+    ok "$_sample 一键退路返回未知，不自动启停或打开面板" || bad "$_sample 未知时仍盲切：$rc $out"
+done
+for _disk in ready missing; do
+  build "$_disk" unknown
+  out=$(run_no_keys_menu 2>&1); rc=$?
+  [ "$rc" -eq 4 ] && [ ! -s "$B/calls.log" ] && ! has "$out" '确认后才会下载' &&
+    ok "$_disk 完整菜单入口在未知时不盲切、不安装" || bad "$_disk 菜单忽略未知：$rc $out"
+done
+
+echo "== 23 全 action → 控制器 → 真实身份分类器；只替换 /proc 与信号"
+for _disk in missing broken; do
+  build missing running
+  if [ "$_disk" = broken ]; then printf 'not a binary\n' > "$B/bin/magpie"; chmod 755 "$B/bin/magpie"; fi
+  mkdir -p "$B/proc/41" "$B/proc/42" "$B/run"
+  ln -s "$B/bin/magpie (deleted)" "$B/proc/41/exe"
+  ln -s "$B/foreign/magpie" "$B/proc/42/exe"
+  printf 'magpie\000serve\000' > "$B/proc/41/cmdline"
+  printf 'magpie\000serve\000' > "$B/proc/42/cmdline"
+  sed "s#/proc/#$B/proc/#g" "$SRC/scripts/lib.sh" > "$B/scripts/lib.sh"
+  cat >> "$B/scripts/lib.sh" <<'MOCK'
+magpie_boot_id() { echo 11111111-2222-3333-4444-555555555555; }
+pidof() {
+  [ "$1" = magpie ] || return 1
+  for _fixture_id in 41 42; do [ ! -d "$magpie_path/proc/$_fixture_id" ] || echo "$_fixture_id"; done
+  return 0
+}
+kill() {
+  [ "$2" = 41 ] || { echo forbidden >> "$magpie_path/signals"; return 1; }
+  case "$1" in
+    -0) [ -d "$magpie_path/proc/41" ] ;;
+    -15|-9) echo "$1 $2" >> "$magpie_path/signals"; rm -rf "$magpie_path/proc/41" ;;
+    *) return 1 ;;
+  esac
+}
+sleep() { :; }
+MOCK
+  sed "s#^CONF=.*#CONF=$B/cfg#" "$SRC/scripts/magpie.service" > "$B/scripts/magpie.service"
+  out=$(run stop 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && [ ! -e "$B/proc/41" ] && grep -qx -- '-15 41' "$B/signals" &&
+    ok "$_disk 实际控制器仍核验并停止 deleted 本体的旧 serve" || bad "$_disk 完整停止链失败：$rc $out"
+  [ -f "$B/proc/42/cmdline" ] && ! grep -q forbidden "$B/signals" &&
+    ok "$_disk 完整停止链不向相同 argv 的外来本体发信号" || bad "$_disk 完整停止链误伤外来进程"
+done
+
+echo "== 24 lan / local 不能把进程未知与 closed:closed 当成已停止"
+for _target in lan local; do
+  for _config in matching different; do
+    for _listeners in closed matching unknown; do
+      build ready unknown
+      if [ "$_target:$_config" = lan:matching ] || [ "$_target:$_config" = local:different ]; then
+        printf 'MAGPIE_ADDR="0.0.0.0:3425"\nMAGPIE_WEB_ADDR="127.0.0.1:3430"\n' >> "$B/cfg"
+      fi
+      case "$_listeners:$_target" in
+        matching:lan) printf 'api=nonlocal\nweb=local 127.0.0.1\n' > "$B/listeners" ;;
+        matching:local) printf 'api=local 127.0.0.1\nweb=local 127.0.0.1\n' > "$B/listeners" ;;
+        unknown:*) printf 'api=unknown\nweb=unknown\n' > "$B/listeners" ;;
+      esac
+      cp "$B/cfg" "$B/cfg.before"
+      out=$(run "$_target" 2>&1); rc=$?
+      [ "$rc" -eq 4 ] && [ ! -s "$B/calls.log" ] && cmp -s "$B/cfg" "$B/cfg.before" &&
+        has "$out" '无法确认服务进程状态' && ! has "$out" '配置待下次启动生效' &&
+        ok "$_target / $_config / $_listeners 进程未知返回 4，不改配置、不重启、不报成功" ||
+        bad "$_target / $_config / $_listeners 忽略未知：$rc $out"
+    done
+    # 对照：相同的 closed:closed，只有 PID 探测确认为 stopped 才能保存待启动配置。
+    build ready stopped
+    if [ "$_target:$_config" = lan:matching ] || [ "$_target:$_config" = local:different ]; then
+      printf 'MAGPIE_ADDR="0.0.0.0:3425"\nMAGPIE_WEB_ADDR="127.0.0.1:3430"\n' >> "$B/cfg"
+    fi
+    out=$(run "$_target" 2>&1); rc=$?
+    [ "$rc" -eq 0 ] && [ ! -s "$B/calls.log" ] && has "$out" '配置待下次启动生效' &&
+      ok "$_target / $_config 确认 stopped 且无监听时允许保存待下次启动" ||
+      bad "$_target / $_config stopped 对照失败：$rc $out"
+  done
 done
 
 rm -rf "$B"
