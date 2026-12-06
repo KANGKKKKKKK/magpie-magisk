@@ -367,7 +367,8 @@ function unknownStatus(label, detail) {
   addresses('', '', '');
 }
 function render(d) {
-  if (!d || typeof d.running !== 'boolean') throw new Error('invalid snapshot');
+  // 旧快照的 true/false 仍有效；新版 null 表示采样时无法核验，不能当作 false。
+  if (!d || (typeof d.running !== 'boolean' && d.running !== null)) throw new Error('invalid snapshot');
   // 默认看门狗约 150 秒写一次。5 分钟是展示新鲜度上限，不是判定服务停止的超时。
   // 旧版只有 HH:MM:SS，不能分辨是哪一天；读取成功也不能续期。
   var ts = d.updatedEpoch, age = Math.floor(Date.now() / 1000) - ts;
@@ -383,6 +384,10 @@ function render(d) {
   if (d.configError) {
     unknownStatus('快照：配置有误', stamp + ' · ' + d.configError);
     $('statusDot').className = 'dot off';
+    return;
+  }
+  if (d.running === null) {
+    unknownStatus('快照：状态未知', stamp + ' · 无法核验进程，请重试或运行自检');
     return;
   }
   $('statusDot').className = d.running ? 'dot on' : 'dot off';

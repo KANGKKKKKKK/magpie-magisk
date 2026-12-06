@@ -264,24 +264,50 @@ echo "== 13 磁贴 App 的版本比较"
 _ta=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/ta-$$")
 mkdir -p "$_ta/bin"
 cp "$HERE/../scripts/tile-app.sh" "$_ta/"
-printf '#!/bin/sh\ncase "$1" in\n  list) [ -n "${FAKE_CODE:-}" ] && echo "package:com.ruin.magpie.tile versionCode:${FAKE_CODE}" ;;\n  install) echo Success ;;\n  uninstall) echo Success ;;\nesac\n' > "$_ta/bin/pm"
+cat > "$_ta/bin/pm" <<'TILE_PM'
+#!/bin/sh
+case "$1" in
+  list)
+    case "$*" in
+      'list packages --show-versioncode --user 0 com.ruin.magpie.tile'|\
+      'list packages --show-versioncode -u com.ruin.magpie.tile') ;;
+      *) exit 2 ;;
+    esac
+    code=${FAKE_CODE:-}
+    [ ! -f "$FAKE_STATE" ] || code=$(cat "$FAKE_STATE")
+    [ -z "$code" ] || echo "package:com.ruin.magpie.tile versionCode:$code"
+    exit 0 ;;
+  install)
+    [ "$2:$3:$4" = '-r:--user:0' ] || exit 2
+    echo 2 > "$FAKE_STATE"
+    echo Success ;;
+  uninstall) echo Success ;;
+  *) exit 2 ;;
+esac
+TILE_PM
 chmod 755 "$_ta/bin/pm"
 echo 2 > "$_ta/tile-version"
 : > "$_ta/magpie-tile.apk"
 
+# 每例独立读回文件，安装成功后由桩写入；不能借用调用者的环境状态。
+FAKE_STATE="$_ta/installed-code"; export FAKE_STATE
 # 没装 → 装
+rm -f "$FAKE_STATE"
 _r=$(PATH="$_ta/bin:$PATH" FAKE_CODE= sh -c ". '$_ta/tile-app.sh'; tile_install '$_ta'" 2>&1)
 case "$_r" in *已安装*) ok "没装过时执行安装" ;; *) bad "没装过时没装：$_r" ;; esac
 
 # 同版本 → 跳过
+rm -f "$FAKE_STATE"
 _r=$(PATH="$_ta/bin:$PATH" FAKE_CODE=2 sh -c ". '$_ta/tile-app.sh'; tile_install '$_ta'" 2>&1)
 case "$_r" in *已是最新*) ok "同版本时跳过" ;; *) bad "同版本时重装了：$_r" ;; esac
 
 # 旧版本 → 更新
+rm -f "$FAKE_STATE"
 _r=$(PATH="$_ta/bin:$PATH" FAKE_CODE=1 sh -c ". '$_ta/tile-app.sh'; tile_install '$_ta'" 2>&1)
 case "$_r" in *已安装*) ok "旧版本时更新" ;; *) bad "旧版本时没更新：$_r" ;; esac
 
 # 比模块新 → 不动（用户可能手动装过更新的）
+rm -f "$FAKE_STATE"
 _r=$(PATH="$_ta/bin:$PATH" FAKE_CODE=5 sh -c ". '$_ta/tile-app.sh'; tile_install '$_ta'" 2>&1)
 case "$_r" in *已是最新*) ok "已装版本更新时不动" ;; *) bad "把更新的版本降级了：$_r" ;; esac
 

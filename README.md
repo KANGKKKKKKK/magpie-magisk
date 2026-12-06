@@ -111,7 +111,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 **Magpie 管理面板**用来配置供应商、模型和网关密钥。选「执行」→ **6** 可在浏览器中打开。只想查地址时，运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`（默认 `http://127.0.0.1:3430/`）。没有返回地址就先自检，不要猜地址登录。若面板要求密码，请在手机上用可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。**它不是客户端的 API 密钥。**
 
-**模块状态页**显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开模块状态页。支持 `ksu.exec` 的宿主核验监听后可能直接打开 Magpie 管理面板；在地址末尾加 `#status` 可留在模块状态页。快照超过五分钟只表示信息过期，不代表服务已停止。
+**模块状态页**显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开模块状态页。支持 `ksu.exec` 的宿主核验监听后可能直接打开 Magpie 管理面板；在地址末尾加 `#status` 可留在模块状态页。快照超过五分钟只表示信息过期，不代表服务已停止。无法核验进程时显示「状态未知」，不会把读取失败当成已停止。
 
 <p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页：运行状态和 API 接入信息"></a></p>
 
@@ -156,7 +156,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 ## 日常操作与配置
 
-- **启停服务**：「执行」菜单中，**3** 重启服务，**4** 停止，**5** 启动，**7** 退出菜单。终端或 Tasker 请用[服务控制命令](docs/operations.md#用终端或-tasker-控制服务)。
+- **启停服务**：「执行」菜单中，**3** 重启服务，**4** 停止，**5** 启动，**7** 退出菜单。本体文件缺失或损坏时，仍可停止已核验的旧服务；状态未知时不执行一键启停或监听切换。终端或 Tasker 请用[服务控制命令](docs/operations.md#用终端或-tasker-控制服务)。
 - **控制中心磁贴**：刷入时按音量上选装，按音量下跳过并取消之前的补装请求。15 秒内不按键，原有选择不变。装好后打开磁贴应用，授予 root 权限，再到控制中心添加 **Magpie**。即使隐藏了桌面图标，也能长按磁贴打开设置。[磁贴说明](tile-app/README.md)。
 - **监听地址与 DNS**：修改 `/data/adb/magpie/scripts/magpie.config`，不要改[模块模板](scripts/magpie.config)。`MAGPIE_ADDR` 设置 API 地址，`MAGPIE_WEB_ADDR` 设置面板地址，`MAGPIE_DNS` 设置 DNS 服务器。共享 API 时，把面板明确设为回环地址。配置由 **root shell** 执行，只写入可信内容，权限保持为 `0600`。修改地址或 DNS 后请重启服务。[配置说明](docs/operations.md#修改监听地址与运行参数)。
 - **更新与移除**：root 管理器通过[更新通道](update.json)更新**模块**。**网关本体**用 `su -c 'magpie update check'` 检查更新，用 `su -c 'magpie update'` 更新。移除模块通常会保留 `/data/adb/magpie` 中的配置、密钥等数据。旧版若把数据放在 `/data/adb/modules/magpie` 下，务必[先备份并迁移，再更新或移除模块](docs/operations.md#在更新或移除模块前保留数据)。
@@ -183,7 +183,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **904 条断言**，另有 **470 条 JVM 用例**、178 个 Python 用例和 13 个 WebUI 用例。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1129 条断言**，另有 **470 条 JVM 用例**、227 个 Python 用例和 18 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准；这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 

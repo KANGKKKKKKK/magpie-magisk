@@ -15,7 +15,8 @@ _NETLIB="$MODDIR/scripts/lib.sh"
 if [ -f "$_NETLIB" ]; then
   . "$_NETLIB"
 else
-  magpie_main_pid() { pidof magpie 2>/dev/null | tr ' ' '\n' | head -1; }
+  # 缺少身份核验实现时不能仅凭同名进程断言运行或停止。
+  magpie_main_pid() { return 2; }
   magpie_all_pids() { pidof magpie 2>/dev/null | tr ' ' '\n' | grep -v '^$'; }
   lan_ip() { return 1; }
   addr_host() { case "$1" in \[*\]:*) _h=${1#\[}; echo "${_h%%\]*}" ;; *:*) echo "${1%:*}" ;; *) echo "$1" ;; esac; }
@@ -122,7 +123,14 @@ case "$_st" in
 esac
 
 PID=$(magpie_main_pid 2>/dev/null)
-if [ -n "$PID" ]; then
+_pid_rc=$?
+# 只信任明确的返回码与单个合法 PID，失败时不回显部分输出/诊断。
+case "$_pid_rc:$PID" in
+  0:*) case "$PID" in ''|0*|*[!0-9]*) _pid_rc=2 ;; esac ;;
+  1:) ;;
+  *) _pid_rc=2 ;;
+esac
+if [ "$_pid_rc" = 0 ]; then
   ok "服务在运行（PID $PID）"
   _oom=$(cat "/proc/$PID/oom_score_adj" 2>/dev/null)
   case "$_oom" in
@@ -130,6 +138,9 @@ if [ -n "$PID" ]; then
     '')    warn "读不到 oom_score_adj" ;;
     *)     warn "oom_score_adj $_oom（不是 -1000）" "restart 服务会试着改回 -1000；长期偏低可查省电类模块是否在改它" ;;
   esac
+elif [ "$_pid_rc" != 1 ]; then
+  PID=''
+  warn "服务状态未知：无法核验进程" "请重试或检查进程读取权限；本次未能确认服务状态"
 elif [ "$_st" = "ready" ]; then
   bad "服务未运行" "sh $MODDIR/scripts/magpie.service start"
 else

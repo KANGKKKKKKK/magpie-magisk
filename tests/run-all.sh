@@ -42,6 +42,7 @@ python3 tests/test-tile-lifecycle.py
 python3 tests/test-tile-activity.py
 python3 tests/test-launcher.py
 python3 tests/test-doctor-tile.py
+python3 tests/test-process-status.py
 python3 tests/test-release-zip.py
 python3 tests/test-tile-version.py
 python3 tests/test-release-policy.py

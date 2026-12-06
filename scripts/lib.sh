@@ -327,6 +327,49 @@ magpie_main_pid() {
   magpie_command_pids serve first
 }
 
+# stat 的 comm 可以包含空格和右括号；去掉最后一个 ") " 后，starttime 是第 20 项。
+magpie_pid_starttime() (
+  case "$1" in ''|0|0*|*[!0-9]*) return 1 ;; esac
+  _mps_stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  case "$_mps_stat" in "$1 ("*") "*) ;; *) return 1 ;; esac
+  _mps_stat=${_mps_stat##*) }
+  set -f
+  # shellcheck disable=SC2086
+  set -- $_mps_stat
+  [ "$#" -ge 20 ] || return 1
+  case "$1" in Z|X|x) return 1 ;; esac
+  shift 19
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$1"
+)
+
+# 核验主进程身份时夹两次 starttime，避免把进程退出和 PID 复用拼成一个样本。
+magpie_serve_instance() (
+  _msi_start=$(magpie_pid_starttime "$1") || return 1
+  magpie_pid_command "$1" serve "$2" >/dev/null 2>&1 || return 1
+  [ "$_msi_start" = "$(magpie_pid_starttime "$1")" ] || return 1
+  printf '%s:%s\n' "$1" "$_msi_start"
+)
+
+# $1 PID，$2 本体路径，$3 可选的先前实例。0 无需修正或已修正（此时输出旧值）；
+# 1 无法核验，跳过；2 已核验但写入失败。
+magpie_restore_serve_oom() (
+  case "$1" in ''|0|0*|*[!0-9]*) return 1 ;; esac
+  cd -P "/proc/$1" 2>/dev/null || return 1
+  _mro_old=$(cat ./oom_score_adj 2>/dev/null) || return 1
+  [ "$_mro_old" != -1000 ] || return 0
+  case "${_mro_old#-}" in ''|*[!0-9]*) return 1 ;; esac
+  _mro_instance=$(magpie_serve_instance "$1" "$2") || return 1
+  [ -z "${3:-}" ] || [ "$3" = "$_mro_instance" ] || return 1
+  # 核验的 /proc/PID 必须仍是当前目录。相对路径写入绑定原目录：即使紧接着
+  # 退出并复用了 PID，内核也不会把旧 /proc 目录下的写入转给新进程。
+  # Android mksh、BusyBox ash 与 Linux dash 都支持 -ef。
+  # shellcheck disable=SC3013
+  [ . -ef "/proc/$1" ] || return 1
+  { printf '%s\n' -1000 > ./oom_score_adj; } 2>/dev/null || return 2
+  printf '%s\n' "$_mro_old"
+)
+
 # 所有同名进程（仅供 RSS 等统计，不能拿来自动清理）。
 magpie_all_pids() {
   pidof magpie 2>/dev/null | tr ' ' '\n' | grep -v '^$'

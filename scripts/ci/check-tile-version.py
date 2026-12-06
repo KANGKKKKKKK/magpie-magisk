@@ -3,8 +3,9 @@
 
 Runtime inputs are tile-app/src, tile-app/res and AndroidManifest.xml. README and
 build tooling are intentionally excluded. Manifest versionCode/versionName alone
-are version metadata, not payload changes. A missing explicit baseline is an error;
-absence of any prior release tag is a valid first-release case.
+are metadata, but versionCode may never fall below the comparison baseline or any
+reachable prior formal release. Changed payload must exceed both floors. A missing
+explicit baseline is an error; no prior release tag is a valid first-release case.
 """
 import argparse
 import re
@@ -92,18 +93,30 @@ def payload_changed(repo, baseline, current):
     return False
 
 
-def latest_prior_tag(repo, current_tag, current_commit):
+def prior_release_tags(repo, current_tag, current_commit):
     # Only release-shaped tags reachable from the target commit are candidates.
     # Exclude the tag being published by name; a different release tag on the
     # same commit is still a valid prior baseline, and is vital for CI reruns.
     tags = git(repo, "tag", "--merged", current_commit, "--list", "v*",
                "--sort=-version:refname").stdout.splitlines()
-    for tag in tags:
-        if not RELEASE_TAG.fullmatch(tag) or tag == current_tag:
-            continue
-        commit = resolve_commit(repo, f"refs/tags/{tag}")
-        return tag, commit
-    return None, None
+    return [(tag, resolve_commit(repo, f"refs/tags/{tag}")) for tag in tags
+            if RELEASE_TAG.fullmatch(tag) and tag != current_tag]
+
+
+def released_versions(repo, tags):
+    # Module releases before the tile app existed have no tile version to ship.
+    # Only an absent path is skipped; a present but invalid manifest fails closed.
+    # Cache by commit because release aliases may point to the same tree.
+    codes = {}
+    releases = []
+    for tag, commit in tags:
+        if commit not in codes:
+            exists = git(repo, "ls-tree", "--name-only", commit,
+                         "--", "tile-app/AndroidManifest.xml").stdout.strip()
+            codes[commit] = manifest(repo, commit)[0] if exists else None
+        if codes[commit] is not None:
+            releases.append((tag, commit, codes[commit]))
+    return releases
 
 
 def check(repo, base_ref=None, current_tag=None):
@@ -117,31 +130,54 @@ def check(repo, base_ref=None, current_tag=None):
         tag_commit = resolve_commit(repo, f"refs/tags/{current_tag}")
         if tag_commit != current:
             raise GateError(f"当前 tag {current_tag} 不指向待检查的 HEAD")
-        label, baseline = latest_prior_tag(repo, current_tag, current)
-        if baseline is None:
-            print(f"PASS：{current_tag} 没有可用的前序发布 tag，作为首次发布检查")
-            return
-    elif base_ref:
+    tags = prior_release_tags(repo, current_tag, current)
+    if base_ref:
         label = base_ref
         baseline = resolve_commit(repo, base_ref)
+    elif tags:
+        label, baseline = tags[0]
     else:
-        label, baseline = latest_prior_tag(repo, None, current)
-        if baseline is None:
+        if current_tag:
+            print(f"PASS：{current_tag} 没有可用的前序发布 tag，作为首次发布检查")
+        else:
             print("PASS：仓库没有前序发布 tag，作为首次发布检查")
-            return
+        return
 
     old_code, _ = manifest(repo, baseline)
     new_code, _ = manifest(repo, current)
+    releases = released_versions(repo, tags)
+    highest = max(releases, key=lambda item: item[2], default=None)
+    history_code = highest[2] if highest else 0
+    floor = max(old_code, history_code)
+    history_detail = f"；可达正式发布最高 {highest[0]}={history_code}" if highest else ""
+    # Independent of payload changes: even a metadata-only downgrade would let
+    # a later nominal bump reuse a code that installed users already have.
+    if new_code < floor:
+        raise GateError(
+            f"磁贴 versionCode 不得降低：当前={new_code}，基线 {label}={old_code}{history_detail}"
+        )
     changed = payload_changed(repo, baseline, current)
-    if changed and new_code <= old_code:
+    if changed and new_code <= floor:
         raise GateError(
             f"磁贴运行时代码/资源/manifest 有变化，versionCode 必须高于基线 "
-            f"{label}={old_code}（当前={new_code}）"
+            f"{label}={old_code}{history_detail}（当前={new_code}）"
         )
+    # A pre-existing lowered baseline can hide payload changes behind a metadata-
+    # only recovery (18/A -> 17/B -> 18/B). Equal high-water code is safe only if
+    # this recovery also restores the previously shipped payload. Do not audit
+    # old equal-code mistakes retroactively when the baseline already has this
+    # code and payload: the existing same-release CI rerun contract still holds.
+    if old_code < history_code == new_code:
+        for tag, commit, code in releases:
+            if code == history_code and payload_changed(repo, commit, current):
+                raise GateError(
+                    f"磁贴内容与历史发布 {tag}={code} 不同，versionCode 必须高于历史最高值 "
+                    f"{history_code}（当前={new_code}，基线 {label}={old_code}）"
+                )
     if changed:
-        print(f"PASS：运行时内容变化，versionCode {old_code} → {new_code}（基线 {label}）")
+        print(f"PASS：运行时内容变化，versionCode {old_code} → {new_code}（基线 {label}{history_detail}）")
     else:
-        print(f"PASS：运行时内容未变（基线 {label}，versionCode {old_code} → {new_code}）")
+        print(f"PASS：运行时内容未变（基线 {label}，versionCode {old_code} → {new_code}{history_detail}）")
 
 
 def main():

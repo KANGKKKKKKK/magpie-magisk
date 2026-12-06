@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # 更新模块状态：管理器描述、webroot/status.json、webroot/lastlog.txt
 # 用法: sh status.sh              更新全部（含管理器描述 / module.prop）
-#       sh status.sh -q           只打印状态文字
+#       sh status.sh -q/--quiet   只打印状态文字
 #       sh status.sh --webonly    只刷 webroot 下的两个文件，不碰管理器描述
 #
 # --webonly 供看门狗定期重写快照（默认约 2.5 分钟一次）；不用改模块描述或调用 ksud。
@@ -12,7 +12,7 @@ WEB_ONLY=0
 _QUIET=0
 for _arg in "$@"; do
   case "$_arg" in
-    -q) _QUIET=1 ;;
+    -q|--quiet) _QUIET=1 ;;
     --webonly) WEB_ONLY=1 ;;
   esac
 done
@@ -46,7 +46,8 @@ if [ -f "$_NETLIB" ]; then
   . "$_NETLIB"
 else
   lan_ip() { return 1; }
-  magpie_main_pid() { pidof magpie 2>/dev/null | tr ' ' '\n' | head -1; }
+  # 缺少身份核验实现时不能仅凭同名进程断言运行或停止。
+  magpie_main_pid() { return 2; }
   magpie_rss_mb() { return 1; }
   # 没有 lib.sh 时的退路：宽进（只要能切出数字就用），不在这里重复整套校验。
   addr_host() { case "$1" in \[*\]:*) _h=${1#\[}; echo "${_h%%\]*}" ;; *:*) echo "${1%:*}" ;; *) echo "$1" ;; esac; }
@@ -88,17 +89,23 @@ _st=$(date '+%s %H:%M:%S' 2>/dev/null) || _st='0 '
 UPDATED_EPOCH=${_st%% *}; UPDATED=${_st#* }
 case "$UPDATED_EPOCH" in ''|0*|*[!0-9]*) UPDATED_EPOCH=0 ;; esac
 
-# 只认 serve 主进程：MCP 子进程也叫 magpie，不能拿它们的 PID 当服务状态
+# 只认 serve 主进程，并保留核验结果：0 找到，1 确认没有，2 无法核验。
+# running 沿用布尔值；null 明确表示未知，不能把新采样时间包装成「已停止」。
 PID=$(magpie_main_pid 2>/dev/null)
-if [ -n "$PID" ]; then
-  RUNNING=1
-else
-  RUNNING=0
-fi
+_pid_rc=$?
+RUNNING=null
+case "$_pid_rc:$PID" in
+  0:*) case "$PID" in ''|0*|*[!0-9]*) ;; *) RUNNING=true ;; esac ;;
+  1:) RUNNING=false ;;
+esac
+# 失败时可能有部分输出或诊断；不公开、也不把它当作 PID。
+[ "$RUNNING" = true ] || PID=''
 
 # 地址要实时算：开机时没连 WiFi、之后又连上，或者热点开关切换过，
 # 都可能与启动那一刻不同。写死快照会让用户照着旧地址去连。
-LAN_IP=$(lan_ip)
+# 本次进程状态未知时不提供地址候选，避免沿用上次的 PID/地址。
+LAN_IP=''
+[ "$RUNNING" = null ] || LAN_IP=$(lan_ip)
 
 # 状态图标：默认用彩色圆点，字体不支持 emoji 时设 MAGPIE_ICON=0 退回纯文本
 ICON_ON="${MAGPIE_ICON:-1}"
@@ -118,7 +125,7 @@ desc_line() {
   fi
   _cw=""
   [ -z "${CONFIG_WARNING:-}" ] || _cw=" | 配置语法错误，已用默认值"
-  if [ "$RUNNING" = "1" ]; then
+  if [ "$RUNNING" = true ]; then
     if is_loopback_host "$(addr_host "$MAGPIE_ADDR")"; then
       _where="配置：仅本机"
     else
@@ -129,11 +136,17 @@ desc_line() {
     else
       echo "🟢 运行中${_v:+ $_v} | $_where$_cw"
     fi
-  else
+  elif [ "$RUNNING" = false ]; then
     if [ "$ICON_ON" = "0" ]; then
       echo "[已停止] 点 [执行] 启动$_cw"
     else
       echo "🔴 已停止 | 点 [执行] 启动$_cw"
+    fi
+  else
+    if [ "$ICON_ON" = "0" ]; then
+      echo "[状态未知] 无法核验进程，请重试或运行自检$_cw"
+    else
+      echo "🟠 状态未知 | 无法核验进程，请重试或运行自检$_cw"
     fi
   fi
 }
@@ -178,7 +191,7 @@ fi
 
 UPTIME="—"
 MEM="—"
-if [ "$RUNNING" = "1" ]; then
+if [ "$RUNNING" = true ]; then
   START_TICKS=$(awk '{print $22}' "/proc/$PID/stat" 2>/dev/null)
   SYS_UP=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
   HZ=$(getconf CLK_TCK 2>/dev/null)
@@ -209,9 +222,9 @@ if is_loopback_host "$(addr_host "$WEB_ADDR")"; then WEB_LAN_OPEN=0; else WEB_LA
 # API / LAN 地址是配置候选。webUrl 的归属只由控制器核验；入快照前另核对公开格式，
 # 即使混用版本或配置向 stdout 打了多余的内容，也不把整段输出或密码链接写入文件。
 api_url=''; api_root=''; web_url=''
-if [ -z "$CONFIG_ERROR" ]; then
+if [ "$RUNNING" != null ] && [ -z "$CONFIG_ERROR" ]; then
   if api_root=$(magpie_config_url "$MAGPIE_ADDR" 2>/dev/null); then api_url="$api_root/v1"; fi
-  if [ "$RUNNING" = 1 ]; then
+  if [ "$RUNNING" = true ]; then
     _panel=$(MAGPIE_CONF="$CONF" sh "$MODDIR/scripts/magpie.service" panel-url 2>/dev/null) || _panel=''
     case "$_panel" in
       "http://[::1]:$WEB_PORT/") web_url=$_panel ;;
@@ -250,7 +263,7 @@ write_atomic() {
 _write_rc=0
 cat <<EOF | write_atomic "$MODDIR/webroot/status.json" 600 || _write_rc=1
 {
-  "running": $([ "$RUNNING" = "1" ] && echo true || echo false),
+  "running": $RUNNING,
   "version": "$(json_str "$VERSION")",
   "binSize": "$(json_str "$BIN_SIZE")",
   "pid": "$(json_str "$PID")",
