@@ -66,7 +66,7 @@ assert url == base + '/fake-bin', (url, base)
         (self.root / "README_EN.md").write_text("6 assertions total; 1 JVM cases\n")
         (self.tests / "README.md").write_text(cn + "".join(f"| `{s}` | 1 | fixture |\n" for s in self.suites))
         (self.root / "module.prop").write_text("version=v1\n")
-        (self.root / "CHANGELOG.md").write_text("## v1\n6 条断言（1 + 1 + 1 + 1 + 1 + 1）。\n")
+        (self.root / "CHANGELOG.md").write_text("## v1\n- Concise release notes without test counts.\n")
         self.tmpdir = self.root / "tmp"
         self.tmpdir.mkdir()
         self.env = dict(os.environ, TMPDIR=str(self.tmpdir), TEST_BASE=str(self.root / "must-not-use"),
@@ -115,14 +115,44 @@ assert url == base + '/fake-bin', (url, base)
                 self.assertFalse(list(self.tmpdir.iterdir()))
             script.write_text(original)
 
-    def test_stale_totals_and_unreleased_section_rejected(self):
-        (self.root / "README.md").write_text("16 条断言，11 条 JVM 用例\n")
-        history = self.root / "CHANGELOG.md"
-        history.write_text("## 未发布\n1 + 1 + 1 + 1 + 1 + 1\n" + history.read_text())
-        result = self.invoke()
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        for message in ("README.md 缺少 6 条断言", "README.md 缺少 1 条 JVM 用例", "CHANGELOG.md (未发布) 缺少 6"):
-            self.assertIn(message, result.stdout)
+    def test_concise_changelog_current_or_unreleased_section_accepted(self):
+        for heading in ("v1", "v1 — release", "未发布", "未发布 — pending"):
+            with self.subTest(heading=heading):
+                (self.root / "CHANGELOG.md").write_text(f"## {heading}\n- Concise notes without test counts.\n")
+                result = self.invoke()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn("文档与实际一致", result.stdout)
+
+    def test_missing_changelog_version_rejected(self):
+        for text in ("", "## v0\n6 条断言（1 + 1 + 1 + 1 + 1 + 1）。\n",
+                     "## v10\n- Other version.\n", "## 未发布计划\n- Not an unreleased section.\n"):
+            with self.subTest(changelog=text):
+                (self.root / "CHANGELOG.md").write_text(text)
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("CHANGELOG.md 缺少 v1 一节", result.stdout)
+                self.assertNotIn("文档与实际一致", result.stdout)
+
+    def test_stale_doc_counts_rejected(self):
+        cases = []
+        for path in ("README.md", "README_EN.md", "tests/README.md"):
+            units = ("assertions total", "JVM cases") if path == "README_EN.md" else ("条断言", "条 JVM 用例")
+            for n, unit in zip((6, 1), units):
+                cases.append((path, f"{n} {unit}", f"1{n} {unit}", f"{n} {unit}"))
+        for name in self.suites:
+            cases.append(("tests/README.md", f"| `{name}` | 1 |", f"| `{name}` | 11 |", f"{name} = 1"))
+        cases.append(("tests/README.md", "`FixtureTest` 1", "`FixtureTest` 11", "FixtureTest = 1"))
+        for name, old, new, expected in cases:
+            path = self.root / name
+            original = path.read_text()
+            with self.subTest(path=name, expected=expected):
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new))
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"{name} 缺少 {expected}", result.stdout)
+                self.assertNotIn("文档与实际一致", result.stdout)
+            path.write_text(original)
 
 
 if __name__ == "__main__":
