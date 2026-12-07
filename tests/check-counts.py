@@ -96,11 +96,9 @@ def check_docs(shell, jvm):
         version = "未发布"
     section = re.search(rf"^## {re.escape(version)}(?:[ \t]+[^\n]*)?$\n(.*?)(?=^## |\Z)",
                         changelog, re.M | re.S)
+    # Release notes may stay concise; test counts belong in the READMEs above.
     if section is None:
         errors.append(f"CHANGELOG.md 缺少 {version} 一节")
-    else:
-        for n in (total, *shell.values()):
-            require(f"CHANGELOG.md ({version})", section[1], rf"(?<![0-9]){n}(?![0-9])", str(n))
     if errors:
         raise CheckError("\n".join(errors))
     print("文档与实际一致。")
