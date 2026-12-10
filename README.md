@@ -36,9 +36,9 @@
 
 <p align="center">
   <a href="https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest"><strong>下载模块</strong></a> ·
-  <a href="#magpie-界面展示">界面展示</a> ·
   <a href="#首次安装">首次安装</a> ·
   <a href="#接入客户端">接入客户端</a> ·
+  <a href="#magpie-界面展示">界面展示</a> ·
   <a href="#自检与排障">自检与排障</a> ·
   <a href="docs/operations.md">进阶手册</a> ·
   <a href="CHANGELOG.md">更新记录</a>
@@ -48,7 +48,7 @@
 
 ## 项目简介
 
-[Magpie](https://github.com/yetone/magpie) 让聊天客户端用同一个 API 访问不同的 AI 供应商。这个 root 模块让网关常驻 Android 手机。配好供应商后，可以从本机接入，也可以把 API 共享给局域网内的平板或电脑。
+在 [Magpie 网关](https://github.com/yetone/magpie)里配好 AI 供应商，各个聊天客户端就能通过同一套 API 调用模型。本模块负责在 Android 手机上安装和运行网关。
 
 - **不用一直开着终端。** 网关随手机启动，意外退出时由模块重启。通过模块手动停止后，本次开机期间不会再自动启动。
 - **默认仅限本机。** API 和管理面板都只监听本机回环地址。切到局域网模式后，其他设备可以接入 API，管理面板仍只在手机上开放。
@@ -56,13 +56,15 @@
 
 ## 首次安装
 
-1. **刷入模块并重启。** 从 [releases](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest) 下载带版本号的 `magpie-v*.zip`，**不要选** `Source code (zip)`。[校验模块包](docs/operations.md#校验模块-zip)后，到管理器的「模块 → 从本地安装」直接选 ZIP，不用解压。如需磁贴，在刷入提示出现时按音量上。重启后模块和 DNS 配置才会生效；刷入时不会下载网关本体。
-2. **安装网关本体。** 已有可用本体可跳过。否则，点「执行」查看版本、来源和下载大小，在 **10 分钟**内再点一次确认。安装器会重新读取清单，核对文件大小和 SHA-256，再运行新文件检查版本，通过后才安装。
-3. **启动服务，打开面板。** 本体就绪后再点「执行」进入菜单。按**音量下**切换到下一项，按**音量上**执行。若服务已停止，先选 **5 · 启动**；服务运行后再选 **6 · 打开面板**。菜单读不到音量键时，请用下文的终端命令。
-4. **添加供应商。** 在 Magpie 管理面板中登录供应商账号或填写其 API 凭据，再启用一个聊天模型。已经配好就可以[接入客户端](#接入客户端)。
+需要一台已取得 root 权限的 arm64 Android 手机，使用 Magisk、KernelSU 或 APatch 作为管理器。模块 ZIP 不含网关本体，刷入和开机时都不会自动下载本体。
+
+1. **刷入模块并重启。** 从[发布页](https://github.com/KANGKKKKKKK/magpie-magisk/releases/latest)下载带版本号的 `magpie-v*.zip`，**不要选** `Source code (zip)`。[校验模块包](docs/operations.md#校验模块-zip)后，在管理器的「模块 → 从本地安装」里直接选 ZIP，不用解压。想装控制中心磁贴，就在刷入提示出现时按音量上键。重启手机后，模块和 DNS 配置才会生效。
+2. **安装网关本体。** 已有可用本体就跳到第 3 步。**只想看下载方案，用下方的 `install.sh plan`。** 首次安装且服务已停止时，点「执行」查看版本、来源和大小，默认 **10 分钟**内再点一次就开始下载。如果刚在终端用不带 `--yes` 的 `install` 看过方案，点按钮就可能直接确认下载。
+3. **启动服务，打开面板。** 本体就绪后点「执行」打开菜单。按音量下键换项，音量上键确认。服务已停止就先选 **5 · 启动**，运行后选 **6 · 打开面板**。设备读不到音量键时请用下方终端命令，不要反复点「执行」。
+4. **添加供应商。** 在面板登录供应商账号或填写供应商的 API 凭据，再启用一个聊天模型。已经配好的，直接[接入客户端](#接入客户端)。
 
 <details>
-<summary>没有「执行」按钮或菜单读不到音量键时，改用手机终端</summary>
+<summary>手机终端命令（只想预览、没有「执行」按钮或读不到音量键时用）</summary>
 
 先检查网关本体是否可用：
 
@@ -76,7 +78,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh status'
 su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 ```
 
-确认安装后，运行 `su -c 'sh /data/adb/modules/magpie/scripts/install.sh install --yes'`。这会按当前清单安装，可能覆盖可用本体。**只想预览请用上面的命令**：不带 `--yes` 的 `install` 与「执行」共用确认窗口，可能直接开始下载。
+确定要安装或重装，再运行 `su -c 'sh /data/adb/modules/magpie/scripts/install.sh install --yes'`。安装器会重新读取清单，核对下载文件的大小和 SHA-256，再运行新本体检查版本，全部通过才安装。`--yes` 允许覆盖已有的可用本体；去掉它也不等于只预览。
 
 本体就绪后，依次启动服务、查看状态、打开面板：
 
@@ -86,32 +88,45 @@ su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
 su -c 'sh /data/adb/modules/magpie/action.sh panel'
 ```
 
-状态应显示 `running (PID …)`。最后一条命令会在浏览器中打开已核验的本机地址，不会传递面板密码。本体可用但菜单读不到音量键时，点「执行」会**启动或停止服务**。只查状态请用上面的状态命令。
+第二条命令应显示 `running (PID …)`。最后一条会在浏览器打开已核验的本机面板地址，不会把面板密码传给浏览器。
+
+菜单打开后，**60 秒**不按键只会退出。如果本体可用，但模块无法监听音量键，「执行」会改为一键启停：运行中会停止，已停止会启动并尝试打开面板，状态未知则不操作。只想查状态，请用上面的 `magpie.service status` 命令。
 
 </details>
 
 ## 接入客户端
 
-**在网关所在的手机上**，给聊天客户端添加一个兼容 OpenAI 的供应商。使用默认端口时，填写：
+在聊天客户端添加一个兼容 OpenAI 的供应商。地址和密钥取决于**客户端装在哪台设备上**：
 
-| 客户端字段 | 填写内容 |
-| --- | --- |
-| 接口地址（Base URL） | `http://127.0.0.1:3425/v1`。如果客户端会自动补 `/v1`，就省略这段。 |
-| API 密钥 | 可填 `magpie-myapp`。通过本机回环地址访问时，它只标识客户端，不用于身份验证。 |
-| 模型 | 刷新模型列表，从 `GET /v1/models` 返回的结果中选一个 `id`。使用路由组时，填返回的组名。 |
+| 客户端位置 | 接口地址（Base URL，默认端口） | API 密钥 |
+| --- | --- | --- |
+| 网关所在的手机 | `http://127.0.0.1:3425/v1` | 可填 `magpie-myapp`。通过回环地址访问时，它只是客户端标识，不是访问密码。 |
+| 同一局域网的平板或电脑 | `http://<手机局域网IP>:3425/v1` | 填已启用的**网关密钥完整值**，不要填供应商的 API 密钥或面板密码。 |
 
-发一句 `hi`，看能否**收到模型回复**。即使面板能打开、客户端能列出模型，供应商凭据仍可能无效，额度也可能已用完。使用 Anthropic、Gemini 或命令行客户端时，见[协议端点和请求示例](docs/operations.md#验证本机或局域网客户端)。
+如果客户端会自动补 `/v1`，就省略地址末尾的 `/v1`。只在网关手机上使用，可以[直接验证聊天](#验证聊天)。
 
-**用平板或电脑接入**：在 Magpie 面板创建并启用一把**网关密钥**，也可在手机上运行 `su -c 'magpie gateway-key add tablet'` 创建。妥善保存完整密钥。两台设备连同一可信 Wi-Fi，或让另一台设备连接手机热点。如果手机仍在「仅本机」模式，选「执行」菜单 **1** 切到局域网。用 **2 · 查看接入信息** 确认只有 API 对外监听。客户端里的 `127.0.0.1` 要换成**手机的局域网 IP**，密钥填完整值，名称不必是 `Magpie`。
+### 从平板或电脑接入
+
+1. 在手机的 Magpie 面板打开「网关 → 调用密钥」，创建密钥并确认已启用。也可以用手机终端命令 `su -c 'magpie gateway-key add tablet'` 创建。`tablet` 只是名称。请在创建时保存完整密钥，把它填入客户端。
+2. 让两台设备连同一可信 Wi-Fi，或让平板、电脑连手机热点。如果手机处于「仅本机」模式，在「执行」菜单选 **1** 切到「局域网 API」。
+3. 服务运行后选 **2 · 查看接入信息**，看「运行态」：API 应有非回环监听，管理面板应只监听回环地址。若切换时服务已停止，只会保存配置，启动后再核对。确认后，把表中的 `<手机局域网IP>` 换成手机的实际局域网地址。平板上的 `127.0.0.1` 指向平板自己。
 
 > [!WARNING]
-> 从默认配置切到局域网模式后，API 会监听 `0.0.0.0`（所有 IPv4 接口，不限于 Wi-Fi）。HTTP 不加密，请勿将任一端口转发到公网。用完切回「仅本机」，确认 **API 和管理面板**都只监听回环地址，不要只看已保存的配置。
+> 从默认配置切到局域网模式后，API 会监听 `0.0.0.0`，即所有 IPv4 接口，不只当前 Wi-Fi。HTTP 不加密，**不要把 API 或面板端口转发到公网**。用完切回「仅本机」，再用菜单 **2** 确认两个端口实际都只监听回环地址。
+
+### 验证聊天
+
+在实际要用的设备上刷新模型列表，选 `GET /v1/models` 返回的一个 `id`。如果用路由组，就填返回的组名。发一句 `hi`，收到模型回复才说明这条请求走通了。面板能打开、模型能列出，都不能证明供应商凭据或额度可用。
+
+使用 Anthropic、Gemini 或命令行客户端，见[协议端点和请求示例](docs/operations.md#验证本机或局域网客户端)。
 
 ## 管理面板与模块状态页
 
-**Magpie 管理面板**用来配置供应商、模型和网关密钥。选「执行」→ **6** 可在浏览器中打开。只想查地址时，运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`（默认 `http://127.0.0.1:3430/`）。没有返回地址就先自检，不要猜地址登录。若面板要求密码，请在手机上用可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。**它不是客户端的 API 密钥。**
+要配置供应商、模型或网关密钥，打开 **Magpie 管理面板**：在手机的「执行」菜单选 **6 · 打开面板**。只查地址可运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`，它只输出核验过的本机地址（默认 `http://127.0.0.1:3430/`）。没有输出就[先自检](#自检与排障)，不要在猜测的地址输入密码。若面板提示输入密码，请用手机上可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。这是**面板密码**，不能当客户端的 API 密钥。
 
-**模块状态页**显示服务状态快照和最近的日志，不能配置供应商。API 地址来自配置；只有生成快照时核验过的面板地址才会显示。用 KernelSU WebUI、WebUI-X 等宿主打开模块状态页。支持 `ksu.exec` 的宿主核验监听后可能直接打开 Magpie 管理面板；在地址末尾加 `#status` 可留在模块状态页。快照超过五分钟只表示信息过期，不代表服务已停止。无法核验进程时显示「状态未知」，不会把读取失败当成已停止。
+要看服务快照和最近日志，用 KernelSU WebUI、WebUI-X 等宿主打开**模块状态页**。这里不能配置供应商。支持 `ksu.exec` 的宿主核验监听后，可能会直接跳到管理面板。在模块 WebUI 地址末尾加 `#status` 就能留在状态页。
+
+快照里的 API 地址取自配置，面板地址只在生成快照时核验通过才会显示。快照超过五分钟，表示信息已过期；显示「状态未知」，表示无法核验进程。两者都不能说明服务已停止。
 
 <p><a href="docs/panel.png"><img src="docs/previews/status.png" width="268" alt="模块状态页：运行状态和 API 接入信息"></a></p>
 
@@ -143,7 +158,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 <a href="docs/screenshots/mcp-dark.jpg"><img src="docs/screenshots/previews/mcp-dark.webp" width="300" alt="深色 MCP 资源库：路由开关和各服务器的连接状态、可用工具数"></a>
 </p>
 
-*在「资源库 → MCP 服务器」配置 [MCP 路由](https://usemagpie.ai/docs/zh/mcp-router)，服务器需自行添加。将路由地址填入客户端的 MCP 服务器设置，类型选 Streamable HTTP；不要填到模型的 Base URL 栏。*
+*在「资源库 → MCP 服务器」配置 [MCP 路由](https://usemagpie.ai/docs/zh/mcp-router)，服务器需自行添加。将路由地址填入客户端的 MCP 服务器设置，类型选 Streamable HTTP。不要填到模型的 Base URL 栏。*
 
 ### 关于与更新
 
@@ -171,19 +186,22 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 | 现象 | 检查方法 |
 | --- | --- |
-| 模块已安装，但网关没运行 | 用 `install.sh status` 查本体。刚刷入模块时没有本体是正常的；若本体已就绪，选「执行」→ **5** 启动，再看 `/data/adb/magpie/run/magpie.log`。 |
-| 手机能用，平板超时或报 401 | 看 `[7/10]` 中 API 的**实际监听地址**，并核对客户端中的手机局域网 IP。遇到 401，确认使用的是完整且已启用的**网关密钥**，而不是 `web.key` 或打码后的密钥。 |
-| 能列出模型，但聊天失败 | 检查供应商登录状态、剩余额度和模型 ID。遇到 404，检查协议是否选对、客户端是否重复添加了 `/v1`。 |
+| 模块已安装，但网关没运行 | 先用 `install.sh status` 查本体。全新刷入后显示 `missing` 是正常的，按[首次安装](#首次安装)装本体。若本体已就绪且服务已停止，选「执行」→ **5** 启动；启动失败再看 `/data/adb/magpie/run/magpie.log`。 |
+| 手机能用，平板连接超时 | 核对客户端中的手机局域网 IP 和 API 端口，再看自检 `[7/10]` 的**实际监听地址**。若 API 已有非回环监听仍超时，再查热点隔离或防火墙。 |
+| 平板获取模型列表时返回 401 | 确认请求发往手机的 API 端口（默认 `3425`），再查网关密钥是否已启用。客户端要填完整值，名称、掩码和 `web.key` 都不能代替它。 |
+| 能列出模型，但聊天失败 | 检查供应商登录状态、剩余额度和选用的模型 ID。若报 404，核对协议和实际请求路径，看客户端是否重复添加了 `/v1`。 |
 | DNS 报错：`[::1]:53` 拒绝连接 | 看 `[8/10]` 从 `/etc/resolv.conf` 读到了哪些 DNS 服务器。刷入后须重启手机，DNS 配置才会生效。模块不会在 53 端口运行 DNS 服务器。 |
 | 状态页或磁贴显示旧状态 | 模块状态页显示的是快照，可用服务状态命令查当前状态。若是磁贴，先展开控制中心刷新，再用 `[9/10]` 检查 root 授权和应用冻结情况。 |
 
-更多症状和日志位置见[排障指南](docs/operations.md#用自检和日志定位故障)。[反馈模块问题](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose)时，请附设备型号、Android 和模块版本、root 管理器名称及版本，以及脱敏后的自检输出。**分享日志和截图前，请删去 API 密钥、面板密码及含 `?k=` 的链接。** 供应商、模型或账号问题请向 [Magpie 上游项目](https://github.com/yetone/magpie/issues)反馈。
+更多症状和日志位置见[排障指南](docs/operations.md#用自检和日志定位故障)。供应商、模型或账号本身的问题，请向 [Magpie 上游项目](https://github.com/yetone/magpie/issues)反馈。
+
+[反馈模块问题](https://github.com/KANGKKKKKKK/magpie-magisk/issues/new/choose)时，请附设备型号、Android 版本、模块版本、root 管理器名称及版本，以及脱敏后的自检输出。**分享日志或截图前，删去 API 密钥、面板密码及含 `?k=` 的链接。**
 
 ## 开发与贡献
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1129 条断言**，另有 **470 条 JVM 用例**、227 个 Python 用例和 18 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准；这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1129 条断言**，另有 **470 条 JVM 用例**、227 个 Python 用例和 18 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 
