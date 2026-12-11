@@ -174,6 +174,13 @@ for _gate in .uninstalling disable; do
     esac
   done
   if sh "$B/scripts/magpie.service" stop >/dev/null 2>&1; then ok "$_gate 下仍允许 stop"; else bad "$_gate 阻止了清理"; fi
+  if [ "$_gate" = .uninstalling ]; then
+    rm "$B/.uninstalling"
+    stub_lib 'magpie_main_pid() { [ -s "$magpie_path/launched" ] && echo 424242; }'
+    _out=$(sh "$B/scripts/magpie.service" start 2>&1); _rc=$?
+    [ "$_rc" -eq 0 ] && [ -s "$B/launched" ] && [ ! -e "$B/run/.user_stopped" ] &&
+      ok "删除残留卸载标记后显式 start 成功" || bad "移除标记后未能启动：$_rc $_out"
+  fi
 done
 
 echo "== 4b 旧数据位于模块树时明确告警，不宣称已保留"

@@ -106,6 +106,10 @@ if [ -n "${MAGPIE_CONF_ERROR:-}" ]; then
 fi
 
 echo "[1/10] 本体与进程"
+_uninstall_marker="$MODDIR/.uninstalling"
+if [ -e "$_uninstall_marker" ]; then
+  warn "卸载标记阻止启动" "若卸载已中止且模块未被移除，以 root 执行：rm '$_uninstall_marker'"
+fi
 _st_raw=$(sh "$MODDIR/scripts/install.sh" status 2>/dev/null)
 _st=$(printf '%s' "$_st_raw" | sed -n 's/^state=\([a-z]*\).*/\1/p')
 _bv=$(printf '%s' "$_st_raw" | sed -n 's/.*version=\([^ ]*\).*/\1/p')
@@ -141,6 +145,8 @@ if [ "$_pid_rc" = 0 ]; then
 elif [ "$_pid_rc" != 1 ]; then
   PID=''
   warn "服务状态未知：无法核验进程" "请重试或检查进程读取权限；本次未能确认服务状态"
+elif [ -e "$_uninstall_marker" ]; then
+  echo "    服务未运行（卸载标记仍在）"
 elif [ "$_st" = "ready" ]; then
   bad "服务未运行" "sh $MODDIR/scripts/magpie.service start"
 else

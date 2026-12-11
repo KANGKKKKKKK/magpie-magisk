@@ -68,6 +68,17 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 
 安装和启停分别使用内核 `flock`。遇到占用先等前一个操作结束；若提示缺少 `flock`，检查 Root 管理器的 BusyBox 和模块的 `scripts/lib.sh`。`.install.flock`、`run/.service.flock` 和 `run/.stop-intent.flock` 是可复用的锁文件，存在不等于忙，不要删文件来「解锁」。
 
+### 卸载中止后恢复启动
+
+卸载脚本先写入模块目录的 `.uninstalling`，避免清理期间服务或看门狗重新启动。**仅当卸载已中止、管理器不再准备移除模块，且模块仍保留并启用时**，才删除这个标记。不要清理其他停止标记或锁文件。
+
+```sh
+su -c 'rm /data/adb/modules/magpie/.uninstalling'
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service start'
+```
+
+删除标记只解除启动限制。第二条 `start` 命令可以立即拉起网关，但不会重新创建已退出的看门狗。要一并恢复巡检，可在删标记后重启设备，让管理器在开机时运行 `service.sh`；不要手动再开一个看门狗。
+
 ## 修改监听地址与运行参数
 
 编辑 `/data/adb/magpie/scripts/magpie.config`，不要改模块里的模板。默认布局下，开机会从模板补齐缺失的用户配置，不覆盖已有文件。未指定 `MAGPIE_CONF` 时先读固定的用户路径，找不到才用模块模板；改 `magpie_path` 不会移动这个查找位置。
