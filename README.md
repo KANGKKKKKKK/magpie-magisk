@@ -201,7 +201,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1131 条断言**，另有 **470 条 JVM 用例**、227 个 Python 用例和 18 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1137 条断言**，另有 **470 条 JVM 用例**、227 个 Python 用例和 18 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 

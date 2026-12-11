@@ -209,6 +209,49 @@ esac
 cmp -s "$BASE/install-info.txt" "$BASE/info.before" && ok "失败回退不篡改安装信息" || bad "失败回退改动安装信息"
 [ -z "$(find "$BASE/bin" -name '.magpie.swap.*' -print)" ] && lock_available && ok "恢复成功后回收暂存并释放锁" || bad "回退恢复后留有暂存或锁"
 
+step "11c 显式重装 B：正式路径失败保留 A/O，成功后才把 A 轮转为备份"
+fresh
+mkdir -p "$BASE/bin"
+_sh=$(command -v sh)
+printf '#!%s\necho "magpie 2.0.0"\n' "$_sh" > "$BASE/A"
+printf '#!%s\necho "magpie 1.0.0"\n' "$_sh" > "$BASE/O"
+cp "$BASE/A" "$BASE/bin/magpie"; cp "$BASE/O" "$BASE/bin/magpie.bak"
+chmod 755 "$BASE/bin/magpie" "$BASE/bin/magpie.bak"
+printf 'version=2.0.0\n' > "$BASE/info.before"
+cp "$BASE/info.before" "$BASE/install-info.txt"
+# B 用本套件已有的 9.9.9 回环资产；只在它从正式路径完成 --version 后注入失败。
+cat >> "$BASE/scripts/lib.sh" <<'SWAP_PROBES'
+timeout() {
+  command timeout "$@" || return $?
+  if [ "$2" = "$BIN" ] && [ "${FAIL_STEP:-}" = probe ] && ! cmp -s "$BIN" "$magpie_path/A"; then
+    return 7
+  fi
+}
+mv() {
+  case "${3:-}:${FAIL_STEP:-}" in "$INFO:info"|"$BAK:bak") return 1 ;; esac
+  if [ "${3:-}" = "$BAK" ]; then cp "$INFO" "$magpie_path/info-at-backup"; fi
+  command mv "$@"
+}
+SWAP_PROBES
+for _fail in probe info bak; do
+  case "$_fail" in
+    probe) _why=正式路径自检失败 ;; info) _why=安装信息落盘失败 ;; bak) _why=更新可用备份失败 ;;
+  esac
+  _out=$(FAIL_STEP="$_fail" run install --yes); _rc=$?
+  if [ "$_rc" -ne 0 ] && printf '%s\n' "$_out" | grep -Fq "$_why，已恢复切换前状态" &&
+     cmp -s "$BASE/A" "$BASE/bin/magpie" && cmp -s "$BASE/O" "$BASE/bin/magpie.bak" &&
+     cmp -s "$BASE/info.before" "$BASE/install-info.txt" && [ ! -e "$BASE/info-at-backup" ]; then
+    ok "$_why：BIN=A、BAK=O，安装记录未变"
+  else
+    bad "$_why：未保留原本体、备份和记录，或未走到预期失败点：$_rc $_out"
+  fi
+done
+_a_inode=$(stat -c '%d:%i' "$BASE/bin/magpie")
+_out=$(run install --yes); _rc=$?
+[ "$_rc" -eq 0 ] && [ "$(run status)" = "state=ready version=9.9.9 path=$BASE/bin/magpie" ] && ok "成功重装后 B 已就绪" || bad "没有成功切换到 B：$_out"
+grep -qx 'version=9.9.9' "$BASE/info-at-backup" && ok "轮转 .bak 时 B 的安装信息已经发布" || bad "备份未轮转或早于 B 的安装信息"
+cmp -s "$BASE/A" "$BASE/bin/magpie.bak" && [ "$(stat -c '%d:%i' "$BASE/bin/magpie.bak")" != "$_a_inode" ] && ok "新备份是 A 的独立副本，不是旧 inode 的硬链接" || bad "备份不是独立的 A"
+
 step "12 拒绝装到共享存储"
 fresh
 printf 'magpie_path="/sdcard/magpie-test"\n' > "$BASE/cfg"
