@@ -159,13 +159,22 @@ seed_user_config() {
   mkdir -p "$MP/scripts" 2>/dev/null || return 0
   _tmp=$(mktemp "$_dst.tmp.XXXXXX") || return 1
   # 不覆盖等待期间出现的旧配置；mktemp 的新文件本身就是 0600。
+  # 判断不能只看 mv 返回码：toybox 的 -nT 在目标已存在时返回 0 但文件不动，
+  # 会静默吞掉这次复制。按移动后 _tmp 是否还在来区分不同 mv 的实现差异。
   if cat "$_src" > "$_tmp" && mv -nT "$_tmp" "$_dst" 2>/dev/null; then
     if [ ! -e "$_tmp" ]; then
       echo "$(date +'%Y-%m-%d %H:%M:%S') 已生成用户配置 $_dst" >>"$WATCH_LOG" 2>/dev/null
-    else
-      rm -f "$_tmp"
+      return 0
     fi
-    return 0
+    # 目标恰好已被占用（no-clobber 未写）：不覆盖用户配置，清掉副本并记为跳过。
+    if [ -e "$_dst" ]; then
+      rm -f "$_tmp"
+      echo "$(date +'%Y-%m-%d %H:%M:%S') 用户配置已存在，跳过 $_dst" >>"$WATCH_LOG" 2>/dev/null
+      return 0
+    fi
+    # mv 声称成功但两边都没有文件：真失败，按失败处理。
+    rm -f "$_tmp"
+    return 1
   fi
   rm -f "$_tmp"
   return 1

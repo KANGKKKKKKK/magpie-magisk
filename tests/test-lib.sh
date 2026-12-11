@@ -470,10 +470,19 @@ if grep -q '^seed_user_config()' "$HERE/../service.sh"; then
   seed_user_config
   if [ "$(tail -1 "$_cfg")" = "# 用户改过" ]; then ok "已存在时不覆盖用户改动"
   else bad "把用户的配置覆盖掉了"; fi
-  # 不留下临时文件
+  # 目标恰好已存在的场景：mv -nT 返回 0 但文件未移动，应跳过而非静默失败
+  echo "# 用户抢先放了一个" > "$_cfg"
+  _before=$(cat "$_cfg")
+  seed_user_config 2>/dev/null
+  if [ "$(cat "$_cfg")" = "$_before" ]; then
+    ok "目标已存在时跳过写入，内容不变"
+  else
+    bad "目标已存在时覆盖了用户配置"
+  fi
+  # 也不留下临时文件
   case "$(ls "$MP/scripts" 2>/dev/null | tr '\n' ' ')" in
     *tmp*) bad "留下了临时文件" ;;
-    *) ok "没有残留临时文件" ;;
+    *) ok "目标已存在时没有残留临时文件" ;;
   esac
   rm -rf "$_sd"
 else
@@ -781,6 +790,40 @@ rm "$_net6"
 [ "$(sh "$_netfx/probe.sh")" = unknown ] && ok "内核表不可读时不能当作端口关闭" || bad "把不可读误报为关闭"
 rm -rf "$_netfx"
 
+echo "== 19 sed_escape：描述转义，防止注入 module.prop"
+# 从 status.sh 里抽函数来单独测，不依赖其他脚本。
+_se="$HERE/../scripts/status.sh"
+if grep -q "^sed_escape()" "$_se" 2>/dev/null; then
+  eval "$(sed -n '/^sed_escape()/,/^}/p' "$_se")"
+  # 原样输出：普通版本号无变化
+  [ "$(sed_escape "v1.4.6")" = "v1.4.6" ] && ok "普通输入原样通过" || bad "普通输入被意外转义"
+  # 反斜杠 → \\
+  [ "$(sed_escape '1\.4\.6')" = '1\\.4\\.6' ] && ok "反斜杠转义" || bad "反斜杠转义失败：$(sed_escape '1\.4\.6')"
+  # & → \&
+  [ "$(sed_escape 'A&B')" = 'A\&B' ] && ok "& 转义" || bad "& 转义失败"
+  # # → \#
+  [ "$(sed_escape 'v1.4.6 #test')" = 'v1.4.6 \#test' ] && ok "# 转义" || bad "# 转义失败"
+  # 换行 → 移除
+  [ "$(sed_escape "$(printf 'L1\nL2')")" = "L1L2" ] && ok "换行被移除" || bad "换行未移除：$(sed_escape "$(printf 'L1\nL2')")"
+  # 组合攻击：换行 + & + #，转义后应为字面量、无换行
+  _result=$(sed_escape "$(printf 'A\nB&#C')")
+  [ "$_result" = 'AB\&\#C' ] && ok "组合 payload 转义为字面量" || bad "组合转义结果不对：$_result"
+  # 用 sed 替换验证：转义后不截断、不注入多余行
+  _testfile="${_TMPBASE}/sed-escape-test.prop"
+  printf 'key1=value1\ndescription=ORIGINAL\nkey2=value2\n' > "$_testfile"
+  _esc=$(sed_escape "$(printf 'INJECTED#\nX=y')")
+  sed "s#^description=.*#description=${_esc}#" "$_testfile" > "$_testfile.new" 2>/dev/null
+  # 仍应是 3 行：替换只发生在 description 行内，不产生新行
+  [ "$(wc -l < "$_testfile.new" | tr -d ' ')" = 3 ] && ok "sed 替换后行数不变，无注入行" || bad "sed 替换后行数不对：$(wc -l < "$_testfile.new")"
+  grep -q "^X=y$" "$_testfile.new" && bad "注入内容被写成独立行" || ok "注入内容未独立成行"
+  # 转义后 sed 还原成字面量：\# 写进文件就是 #，且不会被当成行尾
+  grep -q '^description=INJECTED#X=y$' "$_testfile.new" && ok "描述行按字面量写入" || bad "描述行内容不对：$(grep '^description=' "$_testfile.new")"
+  rm -f "$_testfile" "$_testfile.new"
+else
+  bad "status.sh 里没有 sed_escape 函数"
+fi
+
+echo
 echo "结果： PASS $PASS ， FAIL $FAIL"
 
 [ "$FAIL" = "0" ] || exit 1

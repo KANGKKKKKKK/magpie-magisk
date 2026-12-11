@@ -115,6 +115,13 @@ if [ -e "$MODDIR/.uninstalling" ]; then
   UNINSTALL_HINT="若卸载已中止且模块未被移除，以 root 执行：rm '$MODDIR/.uninstalling'"
 fi
 
+# 把可能含特殊字符的值转成 sed 替换安全的字面量。
+# 换行会往 module.prop 里插新行，先删；再转义替换串里的 \、& 和分隔符 #。
+# 覆盖描述行写入 module.prop 与 ksud 两条路径。
+sed_escape() {
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/&/\\&/g; s/#/\\#/g'
+}
+
 # 模块列表里那一行的文字。
 # 开放局域网且拿得到地址时把地址带上——那才是用户要填进客户端的东西。
 desc_line() {
@@ -319,7 +326,7 @@ if [ "$WEB_ONLY" != "1" ]; then
 # KernelSU / APatch 用 ksud 覆盖描述
 for c in /data/adb/ksud /data/adb/ap/bin/ksud; do
   if [ -x "$c" ]; then
-    KSU_MODULE=magpie "$c" module config set override.description "$DESC" >/dev/null 2>&1
+    KSU_MODULE=magpie "$c" module config set override.description "$(sed_escape "$DESC")" >/dev/null 2>&1
     break
   fi
 done
@@ -327,7 +334,7 @@ done
 # Magisk 没有改描述的 CLI，直接改 module.prop 的 description 行。
 # 描述里带内核版本：version 是外壳版本，不随 magpie 自身更新变化。
 if [ -f "$MODDIR/module.prop" ]; then
-  MG_DESC=$(desc_line "v$VERSION")
+  MG_DESC=$(sed_escape "$(desc_line "v$VERSION")")
   _cur=$(sed -n 's/^description=//p' "$MODDIR/module.prop" 2>/dev/null | head -1)
   if [ "$_cur" != "$MG_DESC" ]; then
     if sed "s#^description=.*#description=$MG_DESC#" "$MODDIR/module.prop" \

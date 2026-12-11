@@ -201,7 +201,7 @@ When [reporting a module issue](https://github.com/KANGKKKKKKK/magpie-magisk/iss
 
 The [boot watchdog](service.sh) monitors the gateway; the [service controller](scripts/magpie.service) starts and stops it. The [installer](scripts/install.sh) downloads the binary. The [status page](webroot/index.html) shows a snapshot; the [Quick Settings tile](tile-app/) lets you start or stop the service.
 
-On Linux, `sh tests/run-all.sh` requires Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL. The suites contain **1138 assertions total** for shell, **470 JVM cases**, 230 Python tests and 18 WebUI tests. These counts describe the suites; pass results depend on the corresponding run. Host tests do not replace Android device checks. See the [test guide (Chinese)](tests/README.md) for dependencies, fixtures and coverage.
+On Linux, `sh tests/run-all.sh` requires Python 3, a JDK with `keytool`, ShellCheck, Node.js 18+, curl and OpenSSL. The suites contain **1148 assertions total** for shell, **470 JVM cases**, 230 Python tests and 18 WebUI tests. These counts describe the suites; pass results depend on the corresponding run. Host tests do not replace Android device checks. See the [test guide (Chinese)](tests/README.md) for dependencies, fixtures and coverage.
 
 To build the module ZIP, set `MAGPIE_KEYSTORE` and `MAGPIE_KS_PASS` for **your own test signing key**, or put a `magpie-tile.apk` with the expected version and signature in the repository root. A fresh clone includes neither. Run `sh build.sh dist`; see the [tile build guide (Chinese)](tile-app/README.md#构建) and [release verification policy (Chinese)](docs/release-policy.md). Don't commit credentials or distribute a test-signed build as an official release.
 
