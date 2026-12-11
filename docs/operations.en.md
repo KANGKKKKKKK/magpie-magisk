@@ -68,6 +68,17 @@ Updating or removing the module through the manager normally leaves persistent d
 
 Installation and service control use separate kernel `flock` locks. If an operation holds a lock, wait for it to finish. If `flock` itself is missing, check the root manager's BusyBox and the module's `scripts/lib.sh`. `.install.flock`, `run/.service.flock` and `run/.stop-intent.flock` are reusable files: their presence doesn't mean they're held. Don't delete them to release a lock.
 
+### Restore startup after an interrupted uninstall
+
+The uninstaller first creates `.uninstalling` in the module directory so the gateway and watchdog cannot restart during cleanup. Remove this marker **only if the uninstall was interrupted, the manager is no longer going to remove the module, and the module is still installed and enabled**. Leave other stop markers and lock files alone.
+
+```sh
+su -c 'rm /data/adb/modules/magpie/.uninstalling'
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service start'
+```
+
+Removing the marker only unlocks startup. `start` brings the gateway up immediately, but does not recreate a watchdog that has already exited. To restore monitoring too, reboot after removing the marker so the manager runs `service.sh` at boot. Do not launch a second watchdog by hand.
+
 ## Change listeners and runtime settings
 
 Edit `/data/adb/magpie/scripts/magpie.config`, not the template in the module. In the default layout, boot creates this file only if it's missing. Without an explicit `MAGPIE_CONF`, scripts prefer this fixed user path and fall back to the module template; changing `magpie_path` doesn't relocate the lookup.
