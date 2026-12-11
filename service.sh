@@ -149,35 +149,40 @@ install_pending_tile_app() (
 # README 与 FAQ 都让用户改 /data/adb/magpie/scripts/magpie.config，
 # 但以前没有任何地方创建它 —— 照文档做的用户第一步就撞上「文件不存在」。
 #
-# 只在不存时复制，已存在绝不动：用户改过的配置不能被模块更新覆盖。
-# 先写临时文件再 mv，避免复制到一半被读到半份配置。
+# 只在不存在时复制，已存在绝不动：用户改过的配置不能被模块更新覆盖。
+# 同目录写完 0600 临时文件，再以硬链接原子发布；目标已被占用时绝不替换。
 seed_user_config() {
   _dst="$MP/scripts/magpie.config"
   [ ! -e "$_dst" ] && [ ! -L "$_dst" ] && magpie_path_unlinked "$MP/scripts" || return 0
   _src="$MODDIR/scripts/magpie.config"
   [ -f "$_src" ] || return 0
-  mkdir -p "$MP/scripts" 2>/dev/null || return 0
-  _tmp=$(mktemp "$_dst.tmp.XXXXXX") || return 1
-  # 不覆盖等待期间出现的旧配置；mktemp 的新文件本身就是 0600。
-  # 判断不能只看 mv 返回码：toybox 的 -nT 在目标已存在时返回 0 但文件不动，
-  # 会静默吞掉这次复制。按移动后 _tmp 是否还在来区分不同 mv 的实现差异。
-  if cat "$_src" > "$_tmp" && mv -nT "$_tmp" "$_dst" 2>/dev/null; then
-    if [ ! -e "$_tmp" ]; then
-      echo "$(date +'%Y-%m-%d %H:%M:%S') 已生成用户配置 $_dst" >>"$WATCH_LOG" 2>/dev/null
-      return 0
-    fi
-    # 目标恰好已被占用（no-clobber 未写）：不覆盖用户配置，清掉副本并记为跳过。
-    if [ -e "$_dst" ]; then
-      rm -f "$_tmp"
-      echo "$(date +'%Y-%m-%d %H:%M:%S') 用户配置已存在，跳过 $_dst" >>"$WATCH_LOG" 2>/dev/null
-      return 0
-    fi
-    # mv 声称成功但两边都没有文件：真失败，按失败处理。
-    rm -f "$_tmp"
+  if ! mkdir -p "$MP/scripts" 2>/dev/null; then
+    echo "$(date +'%Y-%m-%d %H:%M:%S') 生成用户配置失败（无法创建目录） $_dst" >>"$WATCH_LOG" 2>/dev/null
     return 1
   fi
-  rm -f "$_tmp"
-  return 1
+  _tmp=$(mktemp "$_dst.tmp.XXXXXX" 2>/dev/null) || {
+    echo "$(date +'%Y-%m-%d %H:%M:%S') 生成用户配置失败（无法创建临时文件） $_dst" >>"$WATCH_LOG" 2>/dev/null
+    return 1
+  }
+  _seed_rc=0
+  if ! cat "$_src" > "$_tmp"; then
+    _seed_result="生成用户配置失败（复制默认配置失败） $_dst"
+    _seed_rc=1
+  # -T 把目标目录也视作已占用的路径；不用 -f，也不退回可覆盖的 mv/ln。
+  elif ln -T "$_tmp" "$_dst" 2>/dev/null; then
+    _seed_result="已生成用户配置 $_dst"
+  elif [ -e "$_dst" ] || [ -L "$_dst" ]; then
+    _seed_result="用户配置已存在，跳过 $_dst"
+  else
+    _seed_result="生成用户配置失败（无法发布默认配置） $_dst"
+    _seed_rc=1
+  fi
+  if ! rm -f "$_tmp" 2>/dev/null; then
+    echo "$(date +'%Y-%m-%d %H:%M:%S') $_seed_result；临时文件清理失败 $_tmp" >>"$WATCH_LOG" 2>/dev/null
+    return 1
+  fi
+  echo "$(date +'%Y-%m-%d %H:%M:%S') $_seed_result" >>"$WATCH_LOG" 2>/dev/null
+  return "$_seed_rc"
 }
 
 # 开机后拉起服务，不阻塞启动流程

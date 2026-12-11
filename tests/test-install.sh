@@ -584,6 +584,54 @@ CONFIRM_CLOCK
   esac
 done
 
+step "25 继承 umask 000 时，新建安装目录和普通文件仍保持私有"
+fresh
+# 模块夹具与数据根分开：fresh 已创建的 BASE 不能证明安装器的 mkdir 权限。
+_perm_root="$BASE/private/new-data"
+printf 'magpie_path="%s"\n' "$_perm_root" > "$BASE/cfg"
+_out=$(umask 000; run install); _rc=$?
+case "$_rc:$_out" in
+  0:*"确认后才会下载"*)
+    [ ! -e "$_perm_root/bin/magpie" ] && ok "首次确认只展示方案，不提前部署" || bad "未确认就部署本体" ;;
+  *) bad "新的数据根未进入确认：$_rc $_out" ;;
+esac
+for _perm_dir in "$BASE/private" "$_perm_root"; do
+  [ "$(stat -c %a "$_perm_dir" 2>/dev/null)" = 700 ] &&
+    ok "安装器新建目录 ${_perm_dir##*/} 为 700" || bad "新建目录权限不对：$_perm_dir"
+done
+[ "$(stat -c %a "$_perm_root/.install.pending" 2>/dev/null)" = 600 ] &&
+  ok "确认标记为 600" || bad "确认标记权限不对"
+_out=$(umask 000; run install --yes); _rc=$?
+case "$_rc:$_out" in
+  0:*"已安装 magpie 9.9.9"*) ok "私有数据根内完成首次安装" ;;
+  *) bad "私有数据根安装失败：$_rc $_out" ;;
+esac
+for _perm_file in .install.flock install-info.txt; do
+  [ "$(stat -c %a "$_perm_root/$_perm_file" 2>/dev/null)" = 600 ] &&
+    ok "$_perm_file 为 600" || bad "普通文件权限不对：$_perm_file"
+done
+for _perm_exec in bin bin/magpie; do
+  [ "$(stat -c %a "$_perm_root/$_perm_exec" 2>/dev/null)" = 755 ] &&
+    ok "$_perm_exec 保留显式 755" || bad "可执行路径权限不对：$_perm_exec"
+done
+[ ! -e "$_perm_root/data" ] && [ ! -e "$_perm_root/web.key" ] &&
+  ok "安装器不创建数据目录或面板密钥" || bad "安装器意外创建数据或密钥"
+if [ ! -e "$_perm_root/.install.pending" ] &&
+   [ -z "$(find "$_perm_root" -name '.magpie.new.*' -o -name '.magpie.swap.*' -o -name '.manifest.*')" ]; then
+  ok "首次安装清理确认标记和暂存文件"
+else
+  bad "首次安装留下标记或暂存文件"
+fi
+
+step "25a umask 不宣称修复已有数据根的权限"
+fresh
+_perm_root="$BASE/existing-data"
+mkdir -p "$_perm_root"; chmod 751 "$_perm_root"
+printf 'magpie_path="%s"\n' "$_perm_root" > "$BASE/cfg"
+_out=$(umask 000; run plan); _rc=$?
+[ "$_rc" -eq 0 ] && [ "$(stat -c %a "$_perm_root")" = 751 ] &&
+  ok "收紧新建权限不改写已有数据根的 mode" || bad "已有数据根被改权或 plan 失败：$_out"
+
 echo
 echo "结果： PASS $PASS ， FAIL $FAIL"
 [ "$FAIL" = "0" ] || exit 1
