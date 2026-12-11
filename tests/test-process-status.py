@@ -220,6 +220,21 @@ class ProcessStatusTest(unittest.TestCase):
                     self.assertNotIn('已停止', desc)
                     self.assertNotIn('192.0.2.5', desc)
 
+    def test_leftover_uninstall_marker_offers_conditional_recovery(self):
+        self.box.set_case('no_process')
+        marker = self.box.scripts.parent / '.uninstalling'
+        marker.touch()
+        for result in (self.box.doctor(), self.box.produce('-q'), self.box.produce()):
+            self.success(result)
+            hints = [line for line in result.stdout.splitlines() if f"rm '{marker}'" in line]
+            self.assertEqual(len(hints), 1, result.stdout)
+            self.assertIn('卸载已中止且模块未被移除', hints[0])
+        self.assertTrue(marker.exists())  # Diagnostics must not lift the interlock.
+        marker.unlink()
+        for result in (self.box.doctor(), self.box.produce('-q')):
+            self.success(result)
+            self.assertNotIn(str(marker), result.stdout)
+
     def test_unknown_emoji_description_is_not_stopped(self):
         self.box.env['MAGPIE_ICON'] = '1'
         self.box.set_case('unreadable_cmdline')

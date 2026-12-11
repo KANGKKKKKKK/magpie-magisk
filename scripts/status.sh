@@ -110,10 +110,19 @@ LAN_IP=''
 # 状态图标：默认用彩色圆点，字体不支持 emoji 时设 MAGPIE_ICON=0 退回纯文本
 ICON_ON="${MAGPIE_ICON:-1}"
 
+UNINSTALL_HINT=''
+if [ -e "$MODDIR/.uninstalling" ]; then
+  UNINSTALL_HINT="若卸载已中止且模块未被移除，以 root 执行：rm '$MODDIR/.uninstalling'"
+fi
+
 # 模块列表里那一行的文字。
 # 开放局域网且拿得到地址时把地址带上——那才是用户要填进客户端的东西。
 desc_line() {
   _v="$1"
+  if [ -n "$UNINSTALL_HINT" ]; then
+    echo "[启动已锁定] 卸载标记阻止启动，恢复方法见自检"
+    return 0
+  fi
   # 配置本身有问题时先说这个：此时显示任何地址都是错的
   if [ -n "$CONFIG_ERROR" ]; then
     if [ "$ICON_ON" = "0" ]; then
@@ -153,10 +162,12 @@ desc_line() {
 
 DESC=$(desc_line "")
 
-if [ "$_QUIET" = "1" ]; then
+if [ -n "$UNINSTALL_HINT" ]; then
+  printf '%s；%s\n' "$DESC" "$UNINSTALL_HINT"
+elif [ "$_QUIET" = "1" ]; then
   echo "$DESC"
-  exit 0
 fi
+[ "$_QUIET" != "1" ] || exit 0
 
 # 版本取二进制自身（它自带更新，会跟着变）。
 # 必须给 HOME，否则 magpie 会往只读的 /.config 写配置。

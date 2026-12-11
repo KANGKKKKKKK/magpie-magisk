@@ -14,7 +14,7 @@
 #     它有 mirror / channel / proxy，用的是厂商自己的校验，模块不重复实现。
 #   - 已存在可用本体时绝不自动覆盖，必须显式 install（或加 --yes）。
 #   - 只写 <magpie_path>/bin/magpie，不碰 data/、配置、账号、provider、密钥。
-#   - 下载到同文件系统的临时文件，校验通过后原子替换，替换前留备份。
+#   - 同文件系统暂存并原子替换；新本体的正式路径自检、安装信息落盘都成功后才轮转 .bak。
 #   - 无终端可交互：确认靠「再点一次 [执行]」，见 cmd_install。
 
 umask 022
@@ -543,7 +543,10 @@ restore_swap_file() {
 
 finish_swap() {
   [ -n "$SWAP_DIR" ] || return 0
-  if [ "$SWAP_PENDING" = 1 ]; then
+  # 发布备份的同文件系统 rename 是提交点：信号可能恰好在 mv 后、记账前到达。
+  # 私有 candidate 仍在就恢复 BIN/INFO；已移到 BAK 则绝不能再回滚 BIN。
+  if [ "$SWAP_PENDING" = 1 ] ||
+     { [ "$SWAP_PENDING" = publish-bak ] && [ -f "$SWAP_DIR/candidate" ]; }; then
     if ! restore_swap_file "$SWAP_DIR/previous" "$BIN" ||
        { [ "$SWAP_INFO_TOUCHED" = 1 ] && ! restore_swap_file "$SWAP_DIR/previous-info" "$INFO"; }; then
       warn "未能恢复切换前的文件，保留救援目录：$SWAP_DIR" >&2
@@ -576,20 +579,22 @@ publish_install_info() {
   mv -f "$SWAP_INFO_TMP" "$INFO"
 }
 
+abort_swap() {
+  # 已决定失败退出：不让信号或 EXIT 重试一次可能只恢复了一半的操作。
+  trap '' INT TERM HUP
+  if finish_swap; then die "$1，已恢复切换前状态"; fi
+  SWAP_DIR=''  # finish_swap 已报告救援目录；保留其余文件供恢复。
+  die "$1，恢复未确认"
+}
+
 switch_verified_binary() {
-  # 所有权限与暂存自检已经完成；从这里起，失败或正常可捕获的中断由 EXIT 恢复原文件。
+  # 从这里起中断须恢复 BIN/INFO；成功时把暂存目录交还调用方提交。
   SWAP_PENDING=1
   mv -f "$1" "$BIN" 2>/dev/null || die "原子替换失败，取消切换"
   if ! _sw_version=$(probe_version "$BIN") || [ "$_sw_version" != "$2" ]; then
-    if finish_swap; then die "正式路径自检失败，已恢复切换前状态"; fi
-    die "正式路径自检失败，恢复未确认"
+    abort_swap "正式路径自检失败"
   fi
-  if ! publish_install_info "$_sw_version" "$3" "$4"; then
-    if finish_swap; then die "安装信息落盘失败，已恢复切换前状态"; fi
-    die "安装信息落盘失败，恢复未确认"
-  fi
-  SWAP_PENDING=0
-  finish_swap
+  publish_install_info "$_sw_version" "$3" "$4" || abort_swap "安装信息落盘失败"
 }
 
 deploy() {
@@ -602,17 +607,26 @@ deploy() {
   fi
 
   begin_swap
+  _bak_version=''
   if [ -f "$SWAP_DIR/previous" ] && _current_version=$(probe_version "$BIN"); then
     # 持久备份是独立副本，避免以后本体在原 inode 上写入时连备份一起改动。
     cp -p "$SWAP_DIR/previous" "$SWAP_DIR/candidate" 2>/dev/null || die "暂存当前本体失败，未切换"
     _bak_version=$(probe_version "$SWAP_DIR/candidate") || die "备份副本自检失败，未切换"
     [ "$_bak_version" = "$_current_version" ] || die "备份副本版本不一致，未切换"
-    mv -f "$SWAP_DIR/candidate" "$BAK" 2>/dev/null || die "更新可用备份失败，未切换"
-    say "  已保存最后一个可用版本 $_bak_version 到 $BAK"
   elif [ -f "$BIN" ]; then
     warn "现有本体不可用；不会把它保存为回退备份"
   fi
-  switch_verified_binary "$1" "$DEPLOY_VERSION" "$MANIFEST_URL" "$M_SUM"
+  switch_verified_binary "$1" "$DEPLOY_VERSION" "$MANIFEST_URL" "$M_SUM" || abort_swap "本体切换失败"
+  if [ -n "$_bak_version" ]; then
+    [ -f "$SWAP_DIR/candidate" ] || abort_swap "已验证的备份副本丢失"
+    SWAP_PENDING=publish-bak
+    if ! mv -f "$SWAP_DIR/candidate" "$BAK" 2>/dev/null && [ -f "$SWAP_DIR/candidate" ]; then
+      abort_swap "更新可用备份失败"
+    fi
+    say "  已保存最后一个可用版本 $_bak_version 到 $BAK"
+  fi
+  SWAP_PENDING=0
+  finish_swap
 }
 
 rollback() {
@@ -627,7 +641,9 @@ rollback() {
   [ "$_staged_version" = "$_backup_version" ] || die "回退失败：暂存版本不一致，当前本体未改动"
   _sum=$(sha256sum "$_rollback_tmp" 2>/dev/null) || die "回退失败：无法计算备份摘要"
   _sum=${_sum%% *}
-  switch_verified_binary "$_rollback_tmp" "$_backup_version" "rollback:$BAK" "$_sum"
+  switch_verified_binary "$_rollback_tmp" "$_backup_version" "rollback:$BAK" "$_sum" || abort_swap "回退切换失败"
+  SWAP_PENDING=0
+  finish_swap
   say "已回退（版本 $_backup_version）；安装信息已更新"
   return 0
 }

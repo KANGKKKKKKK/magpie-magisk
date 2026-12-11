@@ -851,6 +851,12 @@ magpie_resolve_conf() {
   return 1
 }
 
+# Action 与控制器 restart 都用安装器的结论；status 不联网，探测失败不能放行。
+magpie_install_ready() (
+  _ir_status=$(MAGPIE_CONF="$2" sh "$1/scripts/install.sh" status 2>/dev/null) || exit 1
+  [ "${_ir_status%% *}" = state=ready ]
+)
+
 # 本体是否「看起来可用」：存在、可执行、是 ELF。
 # 这是便宜检查，给看门狗这类高频路径用；要确认真的能跑，
 # 用 scripts/install.sh status（它会实际执行 --version）。

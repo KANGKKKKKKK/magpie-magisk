@@ -85,6 +85,12 @@ build() {
 # 往沙箱的 lib.sh 末尾追加桩函数
 stub_lib() { printf '\n%s\n' "$1" >> "$B/scripts/lib.sh"; }
 
+# 控制器自己调用真实 install.sh status，只在测试副本把此沙箱列入白名单。
+with_restart_installer() {
+  cp "$SRCDIR/scripts/install.sh" "$B/scripts/install.sh"
+  stub_lib "magpie_path_installable() { [ \"\$1\" = \"$B\" ]; }"
+}
+
 wait_file() {
   _wait_i=0
   while [ "$_wait_i" -lt 100 ]; do
@@ -168,6 +174,13 @@ for _gate in .uninstalling disable; do
     esac
   done
   if sh "$B/scripts/magpie.service" stop >/dev/null 2>&1; then ok "$_gate 下仍允许 stop"; else bad "$_gate 阻止了清理"; fi
+  if [ "$_gate" = .uninstalling ]; then
+    rm "$B/.uninstalling"
+    stub_lib 'magpie_main_pid() { [ -s "$magpie_path/launched" ] && echo 424242; }'
+    _out=$(sh "$B/scripts/magpie.service" start 2>&1); _rc=$?
+    [ "$_rc" -eq 0 ] && [ -s "$B/launched" ] && [ ! -e "$B/run/.user_stopped" ] &&
+      ok "删除残留卸载标记后显式 start 成功" || bad "移除标记后未能启动：$_rc $_out"
+  fi
 done
 
 echo "== 4b 旧数据位于模块树时明确告警，不宣称已保留"
@@ -385,6 +398,22 @@ _out=$(sh "$B/scripts/magpie.service" panel-url 2>&1); _rc=$?
 [ "$_rc" -ne 0 ] && [ -z "$_out" ] && ok "只有进程、没有监听归属证据时不提供地址" || bad "panel-url 根据 PID 猜了地址：$_out"
 [ ! -e "$B/run/web.url" ] && ok "不再创建含访问密钥的 web.url 副本" || bad "旧凭据 URL 缓存仍存在"
 
+# 背后的占位进程仍在跑；分别移走、截断磁盘本体，不靠 pidfile 猜它是否存活。
+with_restart_installer
+mv "$B/bin/magpie" "$B/bin/magpie.good"
+for _disk in missing broken; do
+  if [ "$_disk" = broken ]; then : > "$B/bin/magpie"; chmod 755 "$B/bin/magpie"; fi
+  _out=$(sh "$B/scripts/magpie.service" restart 2>&1); _rc=$?
+  if [ "$_rc" -ne 0 ] && printf '%s\n' "$_out" | grep -q '拒绝重启.*要停请用 stop' &&
+     alive "$_fp" && [ "$(sh "$B/scripts/magpie.service" status)" = "running (PID $_fp)" ] &&
+     [ ! -e "$B/run/.user_stopped" ]; then
+    ok "$_disk：restart 在 stop 前拒绝，旧 serve PID 不变"
+  else
+    bad "$_disk：restart 未保护旧进程或未给出停止提示：$_rc $_out"
+  fi
+done
+mv -f "$B/bin/magpie.good" "$B/bin/magpie"
+
 # 情形二：在跑 → 应该停，并写下停止标记（进程判定已经是读 fake.pid，无需再打桩）
 _out=$(sh "$B/scripts/magpie.service" toggle 2>&1)
 case "$_out" in
@@ -509,8 +538,9 @@ wait "$_a"; _ar=$?; wait "$_b"; _br=$?
 
 echo "== 14 restart 收到 TERM 返回 143，绝不继续 start"
 build
+with_restart_installer
 stub_lib "magpie_main_pid() { : > \"$B/stop-entered\"; sleep 0.4; return 1; }"
-printf '#!/bin/sh\n: > "%s/start-sentinel"\nexit 0\n' "$B" > "$B/bin/magpie"
+printf '#!%s\nif [ "$1" = --version ]; then echo "magpie 1.0.0"; exit 0; fi\n: > "%s/start-sentinel"\n' "$(command -v sh)" "$B" > "$B/bin/magpie"
 chmod 755 "$B/bin/magpie"
 sh "$B/scripts/magpie.service" restart >"$B/restart.log" 2>&1 & _rp=$!
 KIDS="$KIDS $_rp"
@@ -806,6 +836,9 @@ pidof() {
 }
 magpie_all_pids() { : > "$RUN/forbidden-all"; echo 90 101 102 201; }
 MOCK
+  with_restart_installer
+  printf '#!%s\n[ "$1" = --version ] && echo "magpie 1.0.0"\n' "$(command -v sh)" > "$B/bin/magpie"
+  chmod 755 "$B/bin/magpie"
   printf '99 90 91 92 101 102 201\n' > "$B/candidates"
   proc_candidate 90 "$B/bin/magpie" magpie update --note 'serve mcp'
   proc_candidate 91 "$B/foreign/magpie" magpie serve
