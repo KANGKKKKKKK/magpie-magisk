@@ -100,11 +100,7 @@ sync_status() {
 # 本体是否可用。点按是低频操作，跑一次 --version 的开销可以承担。
 install_ready() {
   [ -f "$MODDIR/scripts/install.sh" ] || return 0   # 老版本没这个脚本，不拦
-  _s=$(sh "$MODDIR/scripts/install.sh" status 2>/dev/null)
-  case "$_s" in
-    state=ready*) return 0 ;;
-  esac
-  return 1
+  magpie_install_ready "$MODDIR" "$CONF"
 }
 
 # 局域网地址实时算，不读 run/lan.url —— 那是启动时的快照，

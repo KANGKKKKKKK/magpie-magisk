@@ -815,8 +815,12 @@ case "$1" in
   restart)
     begin_stop_request || exit 1
     acquire_service_lock || exit 1
-    # 配置/维护状态不合法时不先停，也不留下永久停止标记。
+    # 配置、维护状态或磁盘本体不允许重新启动时，保留现有进程。
     start_allowed || exit 1
+    if ! magpie_install_ready "$MODDIR" "$CONF" 9>&-; then
+      log Error "本体未就绪，拒绝重启；要停请用 stop"
+      exit 1
+    fi
     stop; _rc=$?
     end_stop_request || _rc=1
     if [ "$_rc" -eq 0 ]; then start; _rc=$?; fi
