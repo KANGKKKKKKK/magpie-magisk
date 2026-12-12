@@ -63,7 +63,11 @@ rotate_log() {
   if command -v magpie_rotate_log >/dev/null 2>&1; then
     _sz=$(stat -c %s "$_f" 2>/dev/null)
     [ -n "$_sz" ] && [ "$_sz" -gt "$LOG_MAX_BYTES" ] 2>/dev/null || return 0
-    magpie_rotate_log "$_f" "$LOG_MAX_BYTES"
+    if ! magpie_rotate_log "$_f" "$LOG_MAX_BYTES"; then
+      _rotate_warning="$(date +'%Y-%m-%d %H:%M:%S') 日志轮转失败（${_f##*/}）"
+      echo "$_rotate_warning" >> "$WATCH_LOG" 2>/dev/null || echo "$_rotate_warning" >&2
+      return 1
+    fi
     echo "$(date +'%Y-%m-%d %H:%M:%S') 日志超 5MB, 已归档为 ${_f##*/}.1" >> "$_f" 2>/dev/null
     return 0
   fi
@@ -149,26 +153,40 @@ install_pending_tile_app() (
 # README 与 FAQ 都让用户改 /data/adb/magpie/scripts/magpie.config，
 # 但以前没有任何地方创建它 —— 照文档做的用户第一步就撞上「文件不存在」。
 #
-# 只在不存时复制，已存在绝不动：用户改过的配置不能被模块更新覆盖。
-# 先写临时文件再 mv，避免复制到一半被读到半份配置。
+# 只在不存在时复制，已存在绝不动：用户改过的配置不能被模块更新覆盖。
+# 同目录写完 0600 临时文件，再以硬链接原子发布；目标已被占用时绝不替换。
 seed_user_config() {
   _dst="$MP/scripts/magpie.config"
   [ ! -e "$_dst" ] && [ ! -L "$_dst" ] && magpie_path_unlinked "$MP/scripts" || return 0
   _src="$MODDIR/scripts/magpie.config"
   [ -f "$_src" ] || return 0
-  mkdir -p "$MP/scripts" 2>/dev/null || return 0
-  _tmp=$(mktemp "$_dst.tmp.XXXXXX") || return 1
-  # 不覆盖等待期间出现的旧配置；mktemp 的新文件本身就是 0600。
-  if cat "$_src" > "$_tmp" && mv -nT "$_tmp" "$_dst" 2>/dev/null; then
-    if [ ! -e "$_tmp" ]; then
-      echo "$(date +'%Y-%m-%d %H:%M:%S') 已生成用户配置 $_dst" >>"$WATCH_LOG" 2>/dev/null
-    else
-      rm -f "$_tmp"
-    fi
-    return 0
+  if ! mkdir -p "$MP/scripts" 2>/dev/null; then
+    echo "$(date +'%Y-%m-%d %H:%M:%S') 生成用户配置失败（无法创建目录） $_dst" >>"$WATCH_LOG" 2>/dev/null
+    return 1
   fi
-  rm -f "$_tmp"
-  return 1
+  _tmp=$(mktemp "$_dst.tmp.XXXXXX" 2>/dev/null) || {
+    echo "$(date +'%Y-%m-%d %H:%M:%S') 生成用户配置失败（无法创建临时文件） $_dst" >>"$WATCH_LOG" 2>/dev/null
+    return 1
+  }
+  _seed_rc=0
+  if ! cat "$_src" > "$_tmp"; then
+    _seed_result="生成用户配置失败（复制默认配置失败） $_dst"
+    _seed_rc=1
+  # -T 把目标目录也视作已占用的路径；不用 -f，也不退回可覆盖的 mv/ln。
+  elif ln -T "$_tmp" "$_dst" 2>/dev/null; then
+    _seed_result="已生成用户配置 $_dst"
+  elif [ -e "$_dst" ] || [ -L "$_dst" ]; then
+    _seed_result="用户配置已存在，跳过 $_dst"
+  else
+    _seed_result="生成用户配置失败（无法发布默认配置） $_dst"
+    _seed_rc=1
+  fi
+  if ! rm -f "$_tmp" 2>/dev/null; then
+    echo "$(date +'%Y-%m-%d %H:%M:%S') $_seed_result；临时文件清理失败 $_tmp" >>"$WATCH_LOG" 2>/dev/null
+    return 1
+  fi
+  echo "$(date +'%Y-%m-%d %H:%M:%S') $_seed_result" >>"$WATCH_LOG" 2>/dev/null
+  return "$_seed_rc"
 }
 
 # 开机后拉起服务，不阻塞启动流程
@@ -283,6 +301,10 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
         # 用户停止，不是启动故障；不刷失败日志、不增加退避。
         _fail=0; _recovering=0
         _healthy_id=""; _healthy_since=0
+      elif [ "$_watch_start_rc" -eq 5 ]; then
+        # 只确认本次启动进程仍存活，未确认 serve：不算成功或失败，
+        # 不改故障计数/恢复观察状态，按正常巡检间隔继续核验。
+        wlog "magpie 启动请求已提交，仍在确认（pending）；$WATCH_INTERVAL 秒后再查"
       else
         watchdog_backoff
         wlog "拉起失败（连续 $_fail 次），$_wait 秒后再试"
@@ -335,9 +357,14 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
     rotate_log "$WATCH_LOG"
     # 服务日志在运行期间也会长：启动前那次轮转管不到长期不重启的情况。
-    if command -v magpie_truncate_log >/dev/null 2>&1 &&
-       magpie_truncate_log "$MP/run/magpie.log" "$LOG_MAX_BYTES"; then
-      wlog "magpie.log 超过 5MB，已归档为 magpie.log.1"
+    if command -v magpie_truncate_log >/dev/null 2>&1; then
+      magpie_truncate_log "$MP/run/magpie.log" "$LOG_MAX_BYTES"
+      _truncate_rc=$?
+      case "$_truncate_rc" in
+        0) wlog "magpie.log 超过 5MB，已归档为 magpie.log.1" ;;
+        1) ;;  # 未到阈值，不是失败
+        *) wlog "日志轮转失败（magpie.log）" ;;
+      esac
     fi
     #>>> WATCHDOG-BODY
   done

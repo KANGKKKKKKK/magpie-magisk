@@ -200,6 +200,33 @@ test('P2 displays only clean addresses; unsupported host cannot enter P1', () =>
   assert.deepEqual(a.clipboard, [bare]); assert.deepEqual(a.opened, []);
 });
 
+test('P2 panelAddress contract is canonical loopback HTTP, explicit port and root path only', () => {
+  // Production panelAddress contract: http://127/8:port/ or http://[::1]:port/,
+  // decimal IPv4 octets 0..255 without leading zeroes, port 1..65535; no
+  // credentials, query, fragment, alternate path or extra diagnostic output.
+  for (const webUrl of ['http://127.0.0.0:1/', 'http://127.0.0.8:3430/',
+    'http://127.255.255.255:65535/', 'http://[::1]:3430/']) {
+    const a = app({bridge: true}); a.request().reply(snapshot({webUrl}));
+    assert.equal(a.ids.copyWebUrl.disabled, false);
+    assert.equal(a.text('vWebUrl'), webUrl); a.ids.copyWebUrl.click();
+    assert.deepEqual(a.clipboard, [webUrl]); assert.deepEqual(a.opened, []);
+    assert.deepEqual(a.writes, []);
+  }
+  const rejected = ['http://127.0.0.008:3430/', 'http://127.0.00.8:3430/',
+    'http://127.0.0.256:3430/', 'http://127.0.0.1:0/', 'http://127.0.0.1:03430/',
+    'http://127.0.0.1:65536/', 'http://localhost:3430/', 'https://127.0.0.1:3430/',
+    bare + '?extra=1', bare + '?k=' + fixtureKey, bare + '#' + fixtureKey, bare + '#',
+    bare + 'diagnostic', 'diagnostic ' + fixtureKey + '\n' + bare,
+    bare + '\ndiagnostic ' + fixtureKey, 'http://user@127.0.0.1:3430/'];
+  for (const webUrl of rejected) {
+    const a = app({bridge: true}); a.request().reply(snapshot({webUrl}));
+    assert.equal(a.ids.copyWebUrl.disabled, true); assert.equal(a.text('vWebUrl'), '—');
+    a.ids.copyWebUrl.click(); assert.deepEqual(a.clipboard, []); assert.deepEqual(a.opened, []);
+    assert.deepEqual(a.writes, []);
+    assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
+  }
+});
+
 test('P1 auto/manual use only the fresh controller callback; no DOM, copy or storage of the login link', () => {
   for (const [hash, base] of [['', bare], ['#status', 'http://[::1]:1/'], ['#status', 'http://127.7.0.42:65535/']]) {
     const a = app({bridge: true, hash}); a.request().reply(snapshot({webUrl: ''}));
@@ -220,7 +247,9 @@ test('P1 fails closed on controller failure or non-contract output, reports fail
   const samples = [[1, login], [0, bare], [0, 'http://localhost:3430/?k=x'],
     [0, 'http://192.0.2.8:3430/?k=x'], [0, 'http://127.0.0.1:65536/?k=x'],
     [0, 'http://127.0.0.256:3430/?k=x'], [0, 'http://127.00.0.1:3430/?k=x'],
-    [0, login + '\nsecond line'], [0, login + '&extra=x']];
+    [0, 'http://127.0.0.008:3430/?k=x'], [0, login + '#fragment'],
+    [0, login + '\nsecond line'], [0, 'diagnostic ' + fixtureKey + '\n' + login],
+    [0, login + '?extra=x'], [0, login + '&extra=x']];
   for (const [rc, out] of samples) {
     a.ids.btnOpen.click(); const c = a.command(); c.cb(rc, out);
     assert.equal(a.win[c.name], undefined); assert.equal(a.ids.btnOpen.disabled, false);

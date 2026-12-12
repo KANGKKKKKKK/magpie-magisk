@@ -80,7 +80,8 @@ public class SelfCheckTest {
 
         r = run(HEALTHY);
         has("正常-服务在跑", r, "Magpie 服务正在运行");
-        has("正常-root已授权", r, "root 已授权");
+        has("正常-Magisk已允许", r, "Magisk 记录显示已允许");
+        has("正常-Magisk字段范围", r, "此 Magisk 字段不覆盖 KernelSU / APatch");
         has("正常-显示一致", r, "和实际一致");
         has("正常-进程未运行", r, "展开时才拉起");
         not("正常-无警告", r, "被冻结");
@@ -95,10 +96,12 @@ public class SelfCheckTest {
         has("不一致-提示实际运行中", run(field("painted", "已停止")), "实际是「运行中」");
 
         r = run(field("magisk", "1"));
-        has("root被拒", r, "root 被拒绝了");
-        has("root被拒-给路径", r, "超级用户");
+        has("Magisk被拒", r, "Magisk 记录显示已拒绝");
+        has("Magisk被拒-给路径", r, "当前 Root 管理器");
+        has("Magisk被拒-范围", r, "此 Magisk 字段不覆盖 KernelSU / APatch");
         r = run(field(field("magisk", "0"), "painted", "需要 root"));
-        has("root未授权", r, "root 还没授权");
+        has("Magisk未记录允许", r, "Magisk 尚未记录允许");
+        has("Magisk未记录-给路径", r, "当前 Root 管理器");
         has("显示需要root", r, "磁贴显示「需要 root」");
 
         r = run(field("inqs", "0"));

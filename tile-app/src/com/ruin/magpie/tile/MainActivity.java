@@ -27,6 +27,12 @@ public class MainActivity extends Activity {
     private TextView hint;
     private Button refreshBtn;
     private long statusGeneration;
+    private long panelGeneration;
+    private long checkGeneration;
+    private boolean resumed;
+    private boolean openingPanel;
+    private boolean checking;
+    private Button panelBtn;
     private boolean grantingRoot;
     private boolean changingLauncher;
     private Button grant;
@@ -44,8 +50,37 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         refreshStatus();
         refreshLauncherToggle();
+    }
+
+    @Override
+    protected void onPause() {
+        invalidateForegroundRequests();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        invalidateForegroundRequests();
+        super.onDestroy();
+    }
+
+    private void invalidateForegroundRequests() {
+        resumed = false;
+        ++statusGeneration;
+        ++panelGeneration;
+        ++checkGeneration;
+        openingPanel = false;
+        checking = false;
+        if (refreshBtn != null) refreshBtn.setEnabled(!grantingRoot);
+        if (panelBtn != null) panelBtn.setEnabled(true);
+        if (checkBtn != null) checkBtn.setEnabled(true);
+    }
+
+    private boolean foregroundRequestAllowed() {
+        return resumed && !isFinishing() && !isDestroyed();
     }
 
     private View buildUi() {
@@ -154,9 +189,9 @@ public class MainActivity extends Activity {
         lp.topMargin = dp(24);
         root.addView(grant, lp);
 
-        Button panel = new Button(this);
-        panel.setText(R.string.btn_open_panel);
-        panel.setOnClickListener(new View.OnClickListener() {
+        panelBtn = new Button(this);
+        panelBtn.setText(R.string.btn_open_panel);
+        panelBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openPanel();
@@ -166,7 +201,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(8);
-        root.addView(panel, lp);
+        root.addView(panelBtn, lp);
 
         // ---- 桌面图标开关 ----
         TextView launcherLabel = new TextView(this);
@@ -254,7 +289,7 @@ public class MainActivity extends Activity {
         Shell.run(Shell.statusCommand(), new Shell.Callback<Shell.Result>() {
             @Override
             public void onResult(Shell.Result r) {
-                if (isFinishing() || isDestroyed() || generation != statusGeneration) return;
+                if (!foregroundRequestAllowed() || generation != statusGeneration) return;
                 refreshBtn.setEnabled(true);
                 // 与磁贴共用同一套判定，避免「磁贴说启动失败、界面说需要 root」
                 String state = MagpieTileService.classifyStatus(r);
@@ -311,23 +346,39 @@ public class MainActivity extends Activity {
     }
 
     private void openPanel() {
-        Shell.run(Shell.panelUrlCommand(), new Shell.Callback<Shell.Result>() {
-            @Override
-            public void onResult(Shell.Result r) {
-                if (isFinishing() || isDestroyed() || !hasWindowFocus()) return;
-                String url = Shell.verifiedPanelUrl(r);
-                if (url == null) {
-                    hint.setText(R.string.panel_unverified);
-                    return;
+        if (!foregroundRequestAllowed() || openingPanel) return;
+        openingPanel = true;
+        final long generation = ++panelGeneration;
+        panelBtn.setEnabled(false);
+        try {
+            Shell.run(Shell.panelUrlCommand(), new Shell.Callback<Shell.Result>() {
+                @Override
+                public void onResult(Shell.Result r) {
+                    if (generation != panelGeneration || !openingPanel) return;
+                    // Retire this request before any UI or navigation; duplicate
+                    // completion must not navigate twice or release a newer guard.
+                    openingPanel = false;
+                    panelBtn.setEnabled(true);
+                    if (!foregroundRequestAllowed() || !hasWindowFocus()) return;
+                    String url = Shell.verifiedPanelUrl(r);
+                    if (url == null) {
+                        hint.setText(R.string.panel_unverified);
+                        return;
+                    }
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
+                        hint.setText(getString(R.string.panel_browser_unavailable, url));
+                    }
                 }
-                try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                            .addCategory(Intent.CATEGORY_BROWSABLE));
-                } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
-                    hint.setText(getString(R.string.panel_browser_unavailable, url));
-                }
-            }
-        });
+            });
+        } catch (RuntimeException ignored) {
+            if (generation != panelGeneration || !openingPanel) return;
+            openingPanel = false;
+            panelBtn.setEnabled(true);
+            if (foregroundRequestAllowed()) hint.setText(R.string.panel_unverified);
+        }
     }
 
     /** 按当前状态刷新「隐藏/显示桌面图标」按钮与提示。 */
@@ -375,26 +426,40 @@ public class MainActivity extends Activity {
 
     /** 跑一次自查，把结论按行贴到界面上。 */
     private void runSelfCheck() {
+        if (!foregroundRequestAllowed() || checking) return;
+        checking = true;
+        final long generation = ++checkGeneration;
         checkBtn.setEnabled(false);
         checkOut.setText(R.string.check_running);
         checkOut.setVisibility(View.VISIBLE);
-        Shell.run(SelfCheck.command(), new Shell.Callback<Shell.Result>() {
-            @Override
-            public void onResult(Shell.Result r) {
-                if (isFinishing() || isDestroyed()) return;
-                checkBtn.setEnabled(true);
-                StringBuilder sb = new StringBuilder();
-                for (String line : SelfCheck.parse(r == null ? null : r.out,
-                        r != null && r.ok, r == null ? null : r.err).report()) {
-                    if (sb.length() > 0) {
-                        sb.append('\n');
-                    }
-                    sb.append(line);
+        try {
+            Shell.run(SelfCheck.command(), new Shell.Callback<Shell.Result>() {
+                @Override
+                public void onResult(Shell.Result r) {
+                    if (generation != checkGeneration || !checking) return;
+                    checking = false;
+                    checkBtn.setEnabled(true);
+                    if (!foregroundRequestAllowed()) return;
+                    showSelfCheck(r);
                 }
-                checkOut.setText(sb.toString());
-                checkOut.setVisibility(View.VISIBLE);
-            }
-        });
+            });
+        } catch (RuntimeException ignored) {
+            if (generation != checkGeneration || !checking) return;
+            checking = false;
+            checkBtn.setEnabled(true);
+            if (foregroundRequestAllowed()) showSelfCheck(null);
+        }
+    }
+
+    private void showSelfCheck(Shell.Result r) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : SelfCheck.parse(r == null ? null : r.out,
+                r != null && r.ok, r == null ? null : r.err).report()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line);
+        }
+        checkOut.setText(sb.toString());
+        checkOut.setVisibility(View.VISIBLE);
     }
 
     private int dp(int v) {

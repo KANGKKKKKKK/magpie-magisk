@@ -76,7 +76,9 @@ final class Shell {
                 + "; else echo " + NO_MODULE + "; fi";
     }
 
-    // Accept only a successful controller response with one local, credential-free HTTP URL.
+    // Controller contract: exactly one credential-free http://127/8:port/ or
+    // http://[::1]:port/ URL, canonical decimal IPv4 (no leading zeroes), port
+    // 1..65535, path / only; no query, fragment, or extra diagnostic output.
     private static final java.util.regex.Pattern PANEL_URL = java.util.regex.Pattern.compile(
             "http://(127(?:\\.[0-9]{1,3}){3}|\\[::1\\]):([1-9][0-9]{0,4})/");
 
@@ -208,11 +210,16 @@ final class Shell {
         return execOnce(su, command, timeoutMs);
     }
 
-    /** su 客户端本身失败的迹象：找不到可执行文件、被拒绝。业务命令的非零退出不算。 */
+    private static final java.util.regex.Pattern SU_DENIAL = java.util.regex.Pattern.compile(
+            "(?im)^[\\t ]*su:[\\t ]*(?:request[\\t ]+denied|permission[\\t ]+denied|not[\\t ]+allowed)\\b");
+
+    /** Only a failed process start or an explicit su-client denial invalidates cached su. */
     static boolean suUnavailable(Result r) {
-        String e = r.err == null ? "" : r.err.toLowerCase(java.util.Locale.ROOT);
-        return e.contains("error=2") || e.contains("no such file") || e.contains("permission denied")
-                || e.contains("not allowed") || e.contains("denied");
+        if (r == null || r.ok || r.timedOut) return false;
+        if (r.startFailed) return true;
+        // Business stderr, an ordinary nonzero exit, and timeouts do not prove
+        // that su is unavailable. Never replay a business command to probe su.
+        return r.err != null && SU_DENIAL.matcher(r.err).find();
     }
 
     /**
@@ -233,8 +240,10 @@ final class Shell {
                         break;
                     }
                     last = r;
-                    String e = r.err == null ? "" : r.err;
-                    if (!e.contains("error=2") && !e.contains("No such file")) break;
+                    if (suUnavailable(r) && candidate.equals(cachedSu)) cachedSu = null;
+                    // Try another path only if this executable could not start.
+                    // A denial, timeout, or a started-but-failed id must not open more prompts.
+                    if (!r.startFailed) break;
                 }
                 final Result done = last;
                 MAIN.post(new Runnable() {
@@ -277,14 +286,18 @@ final class Shell {
             out.close();
             err.close();
             String suffix = timedOut ? "command timed out" : "";
-            return new Result(!timedOut && p.exitValue() == 0,
-                    out.text(), joinError(err.text(), suffix));
+            int exitCode = exitCode(p);
+            return new Result(!timedOut && exitCode == 0,
+                    out.text(), joinError(err.text(), suffix), exitCode, false, timedOut);
         } catch (Exception e) {
             if (p != null) {
                 p.destroyForcibly();
             }
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            String error = timedOut ? "command timed out" : String.valueOf(e.getMessage());
             return new Result(false, out == null ? "" : out.text(),
-                    joinError(err == null ? "" : err.text(), String.valueOf(e.getMessage())));
+                    joinError(err == null ? "" : err.text(), error),
+                    exitCode(p), p == null, timedOut);
         } finally {
             if (out != null) out.interrupt();
             if (err != null) err.interrupt();
@@ -292,10 +305,18 @@ final class Shell {
         }
     }
 
+    private static int exitCode(Process process) {
+        if (process != null) {
+            try { return process.exitValue(); }
+            catch (IllegalThreadStateException ignored) { }
+        }
+        return Result.NO_EXIT_CODE;
+    }
+
     private static String joinError(String first, String second) {
         if (first == null || first.length() == 0) return second == null ? "" : second;
         if (second == null || second.length() == 0) return first;
-        return first + second;
+        return first + "\n" + second;
     }
 
     /** 两个流必须同时消费，否则 stderr 管道写满后 su 永远不会退出。 */
@@ -340,14 +361,29 @@ final class Shell {
     }
 
     static final class Result {
+        static final int NO_EXIT_CODE = -1;
         final boolean ok;
         final String out;
         final String err;
+        // NO_EXIT_CODE means the process did not start or has not exited yet.
+        final int exitCode;
+        final boolean startFailed;
+        final boolean timedOut;
 
+        // Existing callers can still construct synthetic results. A failed
+        // synthetic result has no known exit code and is not a start failure.
         Result(boolean ok, String out, String err) {
+            this(ok, out, err, ok ? 0 : NO_EXIT_CODE, false, false);
+        }
+
+        Result(boolean ok, String out, String err, int exitCode,
+               boolean startFailed, boolean timedOut) {
             this.ok = ok;
             this.out = out;
             this.err = err;
+            this.exitCode = exitCode;
+            this.startFailed = startFailed;
+            this.timedOut = timedOut;
         }
 
         String trimmed() {

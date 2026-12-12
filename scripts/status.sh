@@ -115,6 +115,13 @@ if [ -e "$MODDIR/.uninstalling" ]; then
   UNINSTALL_HINT="若卸载已中止且模块未被移除，以 root 执行：rm '$MODDIR/.uninstalling'"
 fi
 
+# 把可能含特殊字符的值转成 sed 替换安全的字面量。
+# 换行会往 module.prop 里插新行，先删；再转义替换串里的 \、& 和分隔符 #。
+# 只用于 sed 替换串；ksud 参数与当前描述比较使用去掉 CR/LF 的原始文字。
+sed_escape() {
+  printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/&/\\&/g; s/#/\\#/g'
+}
+
 # 模块列表里那一行的文字。
 # 开放局域网且拿得到地址时把地址带上——那才是用户要填进客户端的东西。
 desc_line() {
@@ -141,9 +148,9 @@ desc_line() {
       if [ -n "$LAN_IP" ]; then _where="配置候选：$LAN_IP:$PORT"; else _where="无局域网地址"; fi
     fi
     if [ "$ICON_ON" = "0" ]; then
-      echo "[运行中] ${_v:+$_v }| $_where$_cw"
+      printf '%s\n' "[运行中] ${_v:+$_v }| $_where$_cw"
     else
-      echo "🟢 运行中${_v:+ $_v} | $_where$_cw"
+      printf '%s\n' "🟢 运行中${_v:+ $_v} | $_where$_cw"
     fi
   elif [ "$RUNNING" = false ]; then
     if [ "$ICON_ON" = "0" ]; then
@@ -316,10 +323,11 @@ fi
 # 管理器描述只在启停、配置变化时才需要动，定期刷新快照时跳过。
 if [ "$WEB_ONLY" != "1" ]; then
 
-# KernelSU / APatch 用 ksud 覆盖描述
+# KernelSU / APatch 用 ksud 覆盖描述：argv 不需要 sed 转义，只移除 CR/LF。
+KSU_DESC=$(printf '%s' "$DESC" | tr -d '\r\n')
 for c in /data/adb/ksud /data/adb/ap/bin/ksud; do
   if [ -x "$c" ]; then
-    KSU_MODULE=magpie "$c" module config set override.description "$DESC" >/dev/null 2>&1
+    KSU_MODULE=magpie "$c" module config set override.description "$KSU_DESC" >/dev/null 2>&1
     break
   fi
 done
@@ -327,18 +335,25 @@ done
 # Magisk 没有改描述的 CLI，直接改 module.prop 的 description 行。
 # 描述里带内核版本：version 是外壳版本，不随 magpie 自身更新变化。
 if [ -f "$MODDIR/module.prop" ]; then
-  MG_DESC=$(desc_line "v$VERSION")
-  _cur=$(sed -n 's/^description=//p' "$MODDIR/module.prop" 2>/dev/null | head -1)
-  if [ "$_cur" != "$MG_DESC" ]; then
-    if sed "s#^description=.*#description=$MG_DESC#" "$MODDIR/module.prop" \
-         > "$MODDIR/.module.prop.new.$$" 2>/dev/null \
-       && [ -s "$MODDIR/.module.prop.new.$$" ]; then
-      chmod 644 "$MODDIR/.module.prop.new.$$" 2>/dev/null
-      mv -f "$MODDIR/.module.prop.new.$$" "$MODDIR/module.prop" 2>/dev/null
-      chmod 644 "$MODDIR/module.prop" 2>/dev/null
-    else
-      rm -f "$MODDIR/.module.prop.new.$$" 2>/dev/null
+  MG_DESC=$(desc_line "v$VERSION" | tr -d '\r\n')
+  # 比较原始文字；已转义的替换串与文件里的字面量不同，会导致每次都重写。
+  if _cur=$(sed -n '/^description=/{s/^description=//;p;q;}' "$MODDIR/module.prop" 2>/dev/null); then
+    if [ "$_cur" != "$MG_DESC" ]; then
+      # 转换、非空校验和权限均成功后才发布，任何一步失败都保留原文件。
+      if _prop_tmp=$(mktemp "$MODDIR/.module.prop.new.XXXXXX" 2>/dev/null) &&
+         _mg_escaped=$(sed_escape "$MG_DESC") &&
+         sed "s#^description=.*#description=$_mg_escaped#" "$MODDIR/module.prop" \
+           > "$_prop_tmp" 2>/dev/null &&
+         [ -s "$_prop_tmp" ] && chmod 644 "$_prop_tmp" 2>/dev/null &&
+         mv -f "$_prop_tmp" "$MODDIR/module.prop" 2>/dev/null; then
+        :
+      else
+        [ -z "$_prop_tmp" ] || rm -f "$_prop_tmp" 2>/dev/null
+        _write_rc=1
+      fi
     fi
+  else
+    _write_rc=1
   fi
 fi
 

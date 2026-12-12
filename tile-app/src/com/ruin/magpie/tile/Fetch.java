@@ -116,7 +116,7 @@ public final class Fetch {
     private static int download(String url, Destination out, long max, int stall, long deadline) throws IOException {
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
             if (!allowed(url)) {
-                System.err.println("refusing non-https or credentialed url");
+                System.err.println("refusing disallowed url");
                 return 3;
             }
             long remaining = deadline - System.nanoTime();
@@ -134,7 +134,11 @@ public final class Fetch {
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = c.getHeaderField("Location");
                     if (loc == null || loc.trim().isEmpty()) return 4;
-                    url = new URL(c.getURL(), loc).toString();
+                    URL next = new URL(c.getURL(), loc);
+                    // URLConnection silently omits fragments from requests. Reject
+                    // them after relative resolution instead of fetching a different URL.
+                    if (next.getRef() != null) return 4;
+                    url = next.toString();
                     continue;
                 }
                 if (code != HttpURLConnection.HTTP_OK) {
@@ -175,7 +179,7 @@ public final class Fetch {
         try {
             URL u = new URL(url);
             return "https".equals(u.getProtocol()) && u.getUserInfo() == null
-                    && u.getHost() != null && !u.getHost().isEmpty();
+                    && u.getRef() == null && u.getHost() != null && !u.getHost().isEmpty();
         } catch (Exception e) {
             return false;
         }

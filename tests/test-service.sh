@@ -746,6 +746,8 @@ build
   extract_service running
   extract_service probe_service_state
   extract_service start_allowed
+  extract_service launch_request_alive
+  extract_service post_start_result
   extract_service start
   # 直接抽生产 dispatch 中 toggle 分支，不复制判定算法。
   sed -n '/^  toggle|toggle-if|toggle-if-verified)/,/^    ;;/p' "$SRCDIR/scripts/magpie.service" |
@@ -761,17 +763,37 @@ case "$2" in
   cancel) has_stop_request() { return 0; } ;;
   fail) has_stop_request() { return 1; } ;;
   vanished) start() { return 0; } ;;
+  pending|pending-exited|pending-reused|pending-unknown|pending-untracked|pending-ran|pending-post-exit)
+    start() { _launch_pid=41; _launch_start=7; return 5; }
+    # helper 的 kill 参数不是场景参数；通过独立变量模拟退出/复用/不可读。
+    _pending_case=$2
+    kill() { [ "$_pending_case" != pending-exited ]; }
+    magpie_pid_starttime() {
+      case "$_pending_case" in pending-reused) echo 8 ;; pending-unknown) return 1 ;; *) echo 7 ;; esac
+    }
+    case "$2" in
+      pending-untracked) start() { _launch_pid=''; _launch_start=''; return 5; } ;;
+      pending-ran) sync_status() { magpie_main_pid() { echo 41; }; } ;;
+      pending-post-exit) sync_status() { _pending_case=pending-exited; } ;;
+    esac
+    ;;
+  unknown) start() { return 4; } ;;
 esac
-toggle_dispatch toggle
+toggle_dispatch toggle-if stopped
 MOCK
 } > "$B/toggle-mock.sh"
 mkdir -p "$B/run"
-for _scenario in cancel fail vanished; do
+for _scenario in cancel fail vanished pending pending-exited pending-reused pending-unknown pending-untracked pending-ran pending-post-exit unknown; do
   _out=$(sh "$B/toggle-mock.sh" "$B/run" "$_scenario" 2>&1); _rc=$?
   case "$_scenario:$_rc:$_out" in
     cancel:2:stopped) ok "较新 stop 取消返回 stopped / 2，不伪报 running" ;;
     fail:1:failed) ok "真正启动失败返回 failed / 1" ;;
     vanished:1:failed) ok "start 返回成功但后置已停也不能报 running" ;;
+    pending:5:pending) ok "未确认时只报告 pending / 5，绝不伪报 running / 0" ;;
+    pending-ran:5:pending) ok "dispatch 即使另见 running 也不把 pending 改报 running / 0" ;;
+    pending-exited:1:failed|pending-reused:1:failed|pending-unknown:1:failed|pending-untracked:1:failed|pending-post-exit:1:failed)
+      ok "$_scenario 无同一启动进程存活证据时降为 failed / 1" ;;
+    unknown:4:unknown) ok "原有 unknown / 4 不被 pending 覆盖" ;;
     *) bad "toggle $_scenario 返回错误：$_rc $_out" ;;
   esac
 done
@@ -1280,6 +1302,181 @@ for _scan_rc in 1 2; do
   _out=$(sh "$B/clear-intent.sh" 2>&1); _rc=$?
   [ "$_rc" -eq 3 ] && [ "$(cat "$B/run/.user_stopped" 2>/dev/null)" = sentinel ] &&
     ok "扫描器返回 $_scan_rc 时不清手动停止意图" || bad "扫描器错误 $_scan_rc 被当成无请求：$_rc $_out"
+done
+
+
+echo "== 38 慢启动：真实后台 PID 的 pending 有界且绝不写入运行状态"
+for _launch_case in alive exited zombie unknown post-exit; do
+  build
+  mkdir -p "$B/run"
+  # 用占位 shell 保持本次派生进程存活；就绪枚举始终明确返回 stopped。
+  # 仅轮询 sleep 被压缩，后台进程与 /proc starttime / setsid 都用真实实现。
+  cat > "$B/bin/magpie" <<'FAKE'
+#!/bin/sh
+[ "$1" != --version ] || { echo 'magpie 1.0.0'; exit 0; }
+echo "$$" > "$MAGPIE_HOME/../fake.pid"
+case "$LAUNCH_CASE" in
+  exited) exit 1 ;;
+  *) while [ ! -f "$MAGPIE_HOME/../finish" ]; do sleep 0.05; done ;;
+esac
+FAKE
+  chmod 755 "$B/bin/magpie"
+  stub_lib 'sleep() { command sleep 0.02; }
+magpie_write_ca_bundle() { return 1; }'
+  case "$_launch_case" in
+    unknown) stub_lib 'magpie_pid_starttime() { return 1; }' ;;
+    zombie)
+      # 外部命令已退出但 $! 仍可 kill -0 的状态不能算存活。
+      stub_lib "magpie_pid_starttime() { return 1; }"
+      ;;
+    post-exit)
+      cat > "$B/scripts/status.sh" <<'STATUS'
+#!/bin/sh
+B=$(cd "$(dirname "$0")/.." && pwd)
+: > "$B/finish"
+i=0
+while [ "$i" -lt 100 ]; do
+  p=$(cat "$B/fake.pid" 2>/dev/null) || exit 1
+  state=$(sed 's/^.*) //' "/proc/$p/stat" 2>/dev/null)
+  case "$state" in ''|Z\ *|X\ *|x\ *) exit 0 ;; esac
+  sleep 0.01; i=$((i + 1))
+done
+exit 1
+STATUS
+      ;;
+  esac
+  _out=$(LAUNCH_CASE="$_launch_case" sh "$B/scripts/magpie.service" toggle-if stopped 2>&1); _rc=$?
+  _last=$(printf '%s\n' "$_out" | tail -1)
+  case "$_launch_case" in alive) _expect=5:pending ;; *) _expect=1:failed ;; esac
+  [ "$_rc:$_last" = "$_expect" ] && ok "$_launch_case 全控制器返回 $_expect" || bad "$_launch_case 返回错误：$_rc $_out"
+  if printf '%s\n' "$_out" | grep -Eq '已启动|已在运行|^running$'; then
+    bad "$_launch_case 将未确认结果报告为运行成功"
+  else ok "$_launch_case 未伪报运行或启动成功"; fi
+  [ ! -e "$B/run/magpie.pid" ] && [ ! -e "$B/run/pending" ] &&
+    ok "$_launch_case 没有把 pending 持久化或写入 PIDFILE" || bad "$_launch_case 持久化了未确认状态"
+  : > "$B/finish"
+  _fake=$(cat "$B/fake.pid" 2>/dev/null) || _fake=
+  if [ -n "$_fake" ]; then
+    KIDS="$KIDS $_fake"
+    kill -KILL "$_fake" 2>/dev/null || :
+  fi
+done
+
+# 生产 helper 自己读取 stat；僵尸、不可读和 PID 复用不只靠 dispatch 替身覆盖。
+build
+mkdir -p "$B/proc/41"
+{
+  sed -n '/^magpie_pid_starttime() /,/^[})]/p' "$SRCDIR/scripts/lib.sh" | sed "s#/proc/#$B/proc/#g"
+  extract_service launch_request_alive
+  printf 'kill() { return 0; }\nlaunch_request_alive 41 7\n'
+} > "$B/launch-alive.sh"
+for _launch_state in S Z X x missing reused; do
+  printf '41 (launch ) worker) %s 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 7\n' "$_launch_state" > "$B/proc/41/stat"
+  case "$_launch_state" in
+    missing) rm "$B/proc/41/stat" ;;
+    reused) sed 's/18 7$/18 8/' "$B/proc/41/stat" > "$B/new-stat"; mv "$B/new-stat" "$B/proc/41/stat" ;;
+  esac
+  sh "$B/launch-alive.sh"; _rc=$?
+  if [ "$_launch_state:$_rc" = S:0 ] || { [ "$_launch_state" != S ] && [ "$_rc" -ne 0 ]; }; then
+    ok "启动 PID 的 $_launch_state 样本只在同一存活实例时可用"
+  else bad "启动 PID $_launch_state 样本错误：$_rc"; fi
+done
+
+echo "== 39 action pending 透传 5，不打印成功或运行端口"
+build
+printf '#!/bin/sh\nexit 5\n' > "$B/controller"
+{
+  sed -n '/^run_control() /,/^}/p' "$SRCDIR/action.sh"
+  printf 'SERVICE="%s/controller"\n' "$B"
+  printf 'print_endpoints() { echo forbidden-endpoints; }\nrun_control "$1"\n'
+} > "$B/action-control.sh"
+for _entry in start restart; do
+  _out=$(sh "$B/action-control.sh" "$_entry" 2>&1); _rc=$?
+  [ "$_rc" -eq 5 ] && printf '%s\n' "$_out" | grep -q '请求已提交，仍在确认' &&
+    ! printf '%s\n' "$_out" | grep -Eq '控制器返回成功|forbidden-endpoints' &&
+    ok "action $_entry 保留 pending 文案与退出码 5" || bad "action $_entry 错报 pending：$_rc $_out"
+done
+
+echo "== 40 两个生产轮转调用者失败时告警，不假报已归档"
+build
+mkdir -p "$B/run"
+for _caller in controller boot; do
+  {
+    printf '. "%s/scripts/lib.sh"\n' "$SRCDIR"
+    if [ "$_caller" = controller ]; then
+      extract_service rotate_log
+      printf 'log() { echo "$*"; }\n'
+    else
+      sed -n '/^rotate_log() /,/^}/p' "$SRCDIR/service.sh"
+    fi
+    cat <<'ROTATE'
+LOG_MAX_BYTES=1
+WATCH_LOG=$2
+case "$3" in mv) mv() { return 1; } ;; chmod) chmod() { return 1; } ;; esac
+rotate_log "$1"
+ROTATE
+  } > "$B/rotate-caller.sh"
+  for _fault in mv chmod; do
+    printf source-sentinel > "$B/run/rotate.log"
+    printf archive-sentinel > "$B/run/rotate.log.1"
+    : > "$B/run/watchdog.log"
+    _out=$(sh "$B/rotate-caller.sh" "$B/run/rotate.log" "$B/run/watchdog.log" "$_fault" 2>&1); _rc=$?
+    _out="$_out$(cat "$B/run/watchdog.log")"
+    [ "$_rc" -ne 0 ] && printf '%s\n' "$_out" | grep -q '日志轮转失败' &&
+      ! printf '%s\n' "$_out" | grep -q '已归档' &&
+      ok "$_caller / $_fault 告警且不假报归档成功" || bad "$_caller / $_fault 误报：$_rc $_out"
+    if [ "$_fault" = mv ]; then
+      [ "$(cat "$B/run/rotate.log")" = source-sentinel ] && [ "$(cat "$B/run/rotate.log.1")" = archive-sentinel ] &&
+        ok "$_caller mv 失败保留源和旧归档" || bad "$_caller mv 失败仍破坏日志"
+    fi
+  done
+done
+
+echo "== 41 共享 PATH 链接不覆盖文件/目录/链接，竞争目录也不当容器"
+build
+mkdir -p "$B/scripts"
+printf '#!/bin/sh\nexit 0\n' > "$B/scripts/magpie-cli.sh"; chmod 755 "$B/scripts/magpie-cli.sh"
+{
+  extract_service ensure_cli | sed "s#/data/adb/#$B/shared/#g"
+  cat <<'LINK'
+MODDIR=$1
+log() { :; }
+ln() {
+  case "${LINK_RACE:-}" in
+    directory) mkdir "$3" ;;
+    symlink) ln_target="$MODDIR/shared/target"; command ln -s "$ln_target" "$3" ;;
+    unsupported) return 1 ;;
+  esac
+  command ln "$@"
+}
+ensure_cli
+LINK
+} > "$B/link-safe.sh"
+for _layout in absent regular directory symlink dangling own race-directory race-symlink unsupported; do
+  rm -rf "$B/shared"; mkdir -p "$B/shared/ksu/bin" "$B/shared/target"
+  _link="$B/shared/ksu/bin/magpie"; _race=
+  case "$_layout" in
+    regular) printf existing-command > "$_link" ;;
+    directory) mkdir "$_link"; printf preserved > "$_link/sentinel" ;;
+    symlink) ln -s "$B/shared/target" "$_link" ;;
+    dangling) ln -s "$B/shared/missing" "$_link" ;;
+    own) ln -s "$B/scripts/magpie-cli.sh" "$_link" ;;
+    race-directory) _race=directory ;;
+    race-symlink) _race=symlink ;;
+    unsupported) _race=unsupported ;;
+  esac
+  LINK_RACE="$_race" sh "$B/link-safe.sh" "$B"; _rc=$?
+  _safe=0
+  case "$_layout" in
+    absent|own) [ "$(readlink "$_link")" = "$B/scripts/magpie-cli.sh" ] && _safe=1 ;;
+    regular) [ "$(cat "$_link")" = existing-command ] && _safe=1 ;;
+    directory) [ ! -L "$_link" ] && [ "$(cat "$_link/sentinel")" = preserved ] && [ ! -e "$_link/magpie-cli.sh" ] && _safe=1 ;;
+    symlink|race-symlink) [ "$(readlink "$_link")" = "$B/shared/target" ] && [ ! -e "$B/shared/target/magpie-cli.sh" ] && _safe=1 ;;
+    dangling) [ "$(readlink "$_link")" = "$B/shared/missing" ] && _safe=1 ;;
+    race-directory) [ -d "$_link" ] && [ ! -L "$_link" ] && [ ! -e "$_link/magpie-cli.sh" ] && _safe=1 ;;
+    unsupported) [ ! -e "$_link" ] && [ ! -L "$_link" ] && _safe=1 ;;
+  esac
+  [ "$_rc:$_safe" = 0:1 ] && ok "$_layout 兼容链接安全且不阻挡启动" || bad "$_layout 覆盖既有路径或错误落入目录：$_rc"
 done
 
 echo

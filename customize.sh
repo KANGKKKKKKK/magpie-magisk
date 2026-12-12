@@ -163,7 +163,8 @@ install_tile_app() {
 
   _choice=
   if command -v getevent >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
-    ui_print "  音量键上 = 安装，音量键下 = 跳过（15 秒不按则本次跳过）"
+    ui_print "  音量键上 = 安装，音量键下 = 跳过并清除补装请求"
+    ui_print "  15 秒无输入 = 没有新选择，先前明确留下的请求不变"
     _choice=$(tile_read_choice 2>/dev/null) || _choice=
   else
     ui_print "! 无法限时读取音量键"
