@@ -63,7 +63,11 @@ rotate_log() {
   if command -v magpie_rotate_log >/dev/null 2>&1; then
     _sz=$(stat -c %s "$_f" 2>/dev/null)
     [ -n "$_sz" ] && [ "$_sz" -gt "$LOG_MAX_BYTES" ] 2>/dev/null || return 0
-    magpie_rotate_log "$_f" "$LOG_MAX_BYTES"
+    if ! magpie_rotate_log "$_f" "$LOG_MAX_BYTES"; then
+      _rotate_warning="$(date +'%Y-%m-%d %H:%M:%S') 日志轮转失败（${_f##*/}）"
+      echo "$_rotate_warning" >> "$WATCH_LOG" 2>/dev/null || echo "$_rotate_warning" >&2
+      return 1
+    fi
     echo "$(date +'%Y-%m-%d %H:%M:%S') 日志超 5MB, 已归档为 ${_f##*/}.1" >> "$_f" 2>/dev/null
     return 0
   fi
@@ -297,6 +301,10 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
         # 用户停止，不是启动故障；不刷失败日志、不增加退避。
         _fail=0; _recovering=0
         _healthy_id=""; _healthy_since=0
+      elif [ "$_watch_start_rc" -eq 5 ]; then
+        # 只确认本次启动进程仍存活，未确认 serve：不算成功或失败，
+        # 不改故障计数/恢复观察状态，按正常巡检间隔继续核验。
+        wlog "magpie 启动请求已提交，仍在确认（pending）；$WATCH_INTERVAL 秒后再查"
       else
         watchdog_backoff
         wlog "拉起失败（连续 $_fail 次），$_wait 秒后再试"
@@ -349,9 +357,14 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
     rotate_log "$WATCH_LOG"
     # 服务日志在运行期间也会长：启动前那次轮转管不到长期不重启的情况。
-    if command -v magpie_truncate_log >/dev/null 2>&1 &&
-       magpie_truncate_log "$MP/run/magpie.log" "$LOG_MAX_BYTES"; then
-      wlog "magpie.log 超过 5MB，已归档为 magpie.log.1"
+    if command -v magpie_truncate_log >/dev/null 2>&1; then
+      magpie_truncate_log "$MP/run/magpie.log" "$LOG_MAX_BYTES"
+      _truncate_rc=$?
+      case "$_truncate_rc" in
+        0) wlog "magpie.log 超过 5MB，已归档为 magpie.log.1" ;;
+        1) ;;  # 未到阈值，不是失败
+        *) wlog "日志轮转失败（magpie.log）" ;;
+      esac
     fi
     #>>> WATCHDOG-BODY
   done

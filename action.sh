@@ -341,6 +341,10 @@ run_control() {
   esac
   sh "$SERVICE" "$1"
   _control_rc=$?
+  if [ "$_control_rc" -eq 5 ]; then
+    echo "请求已提交，仍在确认启动；尚未确认服务运行（退出码 5）。"
+    return 5
+  fi
   if [ "$_control_rc" -ne 0 ]; then
     echo "控制器未确认 $1 成功（退出码 $_control_rc）。"
     return "$_control_rc"

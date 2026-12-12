@@ -147,16 +147,19 @@ final class SelfCheck {
 
         String pol = get("magisk");
         if ("2".equals(pol)) {
-            out.add("✓ root 已授权");
+            out.add("✓ Magisk 记录显示已允许");
         } else if ("1".equals(pol)) {
-            out.add("✗ root 被拒绝了");
-            out.add("　Magisk → 超级用户，把「Magpie 磁贴」改成允许");
+            out.add("✗ Magisk 记录显示已拒绝");
+            out.add("　请在当前 Root 管理器中把「Magpie 磁贴」改为允许（Magisk：超级用户）");
         } else if ("0".equals(pol)) {
-            out.add("! root 还没授权");
-            out.add("　点一次磁贴，在弹窗里允许");
+            out.add("! Magisk 尚未记录允许");
+            out.add("　请在 App 中申请 root，并在当前 Root 管理器的弹窗中允许");
         } else {
             // Magisk/sqlite 是可选项，其他 root 方案下不可用并非自查失败。
             out.add("· Magisk 授权记录未知，不代表 KernelSU / APatch 未授权");
+        }
+        if ("2".equals(pol) || "1".equals(pol) || "0".equals(pol)) {
+            out.add("　此 Magisk 字段不覆盖 KernelSU / APatch；请以当前 Root 管理器中的授权为准");
         }
 
         String inqs = get("inqs");

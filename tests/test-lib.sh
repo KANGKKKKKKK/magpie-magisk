@@ -249,13 +249,68 @@ echo "== 12 日志轮转"
 _rl=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/rl-$$")
 mkdir -p "$_rl" 2>/dev/null
 printf 'x' > "$_rl/a.log"
-magpie_rotate_log "$_rl/a.log" 1000
-[ -s "$_rl/a.log" ] && ok "没超阈值时不轮转" || bad "没超阈值却轮转了"
+magpie_rotate_log "$_rl/a.log" 1000; _rc=$?
+[ "$_rc" -eq 0 ] && [ -s "$_rl/a.log" ] && ok "没超阈值时成功返回且不轮转" || bad "没超阈值却轮转或失败"
 # 造一个超过阈值的文件
 i=0; while [ "$i" -lt 20 ]; do printf 'yyyyyyyyyy' >> "$_rl/a.log"; i=$((i + 1)); done
-magpie_rotate_log "$_rl/a.log" 100
-if [ -f "$_rl/a.log.1" ] && [ ! -s "$_rl/a.log" ]; then ok "超阈值时归档并清空"
+magpie_rotate_log "$_rl/a.log" 100; _rc=$?
+if [ "$_rc" -eq 0 ] && [ -f "$_rl/a.log.1" ] && [ ! -s "$_rl/a.log" ]; then ok "超阈值时归档并清空"
 else bad "轮转结果不对（.1 存在=$( [ -f "$_rl/a.log.1" ] && echo y || echo n) 大小=$(stat -c %s "$_rl/a.log" 2>/dev/null)）"; fi
+[ "$(stat -c %a "$_rl/a.log")" = 600 ] && [ "$(stat -c %a "$_rl/a.log.1")" = 600 ] &&
+  ok "轮转后的源与归档都为 600" || bad "轮转日志权限不安全"
+
+# 故障注入限制在子 shell；不让函数替身影响后面的测试或真实文件。
+printf source-sentinel > "$_rl/mv.log"
+printf archive-sentinel > "$_rl/mv.log.1"
+( mv() { return 1; }; magpie_rotate_log "$_rl/mv.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && ok "mv 失败必须非零返回" || bad "mv 失败被吞掉"
+[ "$(cat "$_rl/mv.log")" = source-sentinel ] && [ "$(cat "$_rl/mv.log.1")" = archive-sentinel ] &&
+  ok "mv 失败保留源日志和旧归档" || bad "mv 失败仍截断源或覆盖归档"
+
+printf chmod-sentinel > "$_rl/chmod.log"
+( chmod() { return 1; }; magpie_rotate_log "$_rl/chmod.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/chmod.log.1")" = chmod-sentinel ] &&
+  ok "归档 chmod 失败非零返回且保留归档内容" || bad "归档 chmod 失败仍报成功或丢内容"
+printf source-mode-sentinel > "$_rl/source-mode.log"
+( chmod() { [ "$2" != "$_rl/source-mode.log" ] && command chmod "$@"; }
+  magpie_rotate_log "$_rl/source-mode.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/source-mode.log.1")" = source-mode-sentinel ] &&
+  ok "新日志 chmod 失败不能报告轮转成功" || bad "新日志 chmod 失败被吞掉"
+printf truncate-sentinel > "$_rl/truncate.log"
+( mv() { command mv "$@" && mkdir "$_rl/truncate.log"; }
+  magpie_rotate_log "$_rl/truncate.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/truncate.log.1")" = truncate-sentinel ] &&
+  ok "截断重定向失败可返回非零而非退出调用 shell" || bad "截断失败仍报成功或丢归档"
+
+printf x > "$_rl/copy-small.log"
+magpie_truncate_log "$_rl/copy-small.log" 100; _rc=$?
+[ "$_rc" -eq 1 ] && [ "$(cat "$_rl/copy-small.log")" = x ] &&
+  ok "copytruncate 未到阈值返回 1 且不改源" || bad "copytruncate 无需操作的结果不对"
+printf copy-sentinel > "$_rl/copy.log"
+magpie_truncate_log "$_rl/copy.log" 1; _rc=$?
+[ "$_rc" -eq 0 ] && [ ! -s "$_rl/copy.log" ] && [ "$(cat "$_rl/copy.log.1")" = copy-sentinel ] &&
+  [ "$(stat -c %a "$_rl/copy.log")" = 600 ] && [ "$(stat -c %a "$_rl/copy.log.1")" = 600 ] &&
+  ok "copytruncate 成功才返回 0，归档完整且权限 600" || bad "copytruncate 成功路径不完整"
+for _fault in cp archive-chmod source-chmod truncate; do
+  _copy="$_rl/copy-$_fault.log"
+  printf copy-failure-sentinel > "$_copy"
+  (
+    case "$_fault" in
+      cp) cp() { return 1; } ;;
+      archive-chmod) chmod() { return 1; } ;;
+      source-chmod) chmod() { [ "$2" != "$_copy" ] && command chmod "$@"; } ;;
+      truncate) chmod() {
+        command chmod "$@" || return 1
+        [ "$2" != "$_copy" ] || { command mv "$_copy" "$_copy.saved" && mkdir "$_copy"; }
+      } ;;
+    esac
+    magpie_truncate_log "$_copy" 1
+  ); _rc=$?
+  [ "$_rc" -eq 2 ] && ok "copytruncate $_fault 失败返回专用错误码 2" || bad "copytruncate $_fault 失败码错误：$_rc"
+  if [ "$_fault" = truncate ]; then _copy="$_copy.saved"; fi
+  [ "$(cat "$_copy")" = copy-failure-sentinel ] &&
+    ok "copytruncate $_fault 失败保留源内容" || bad "copytruncate $_fault 失败丢失源内容"
+done
 rm -rf "$_rl" 2>/dev/null
 
 echo "== 13 磁贴 App 的版本比较"

@@ -638,7 +638,7 @@ magpie_bad_dns() {
 # ---------- 日志轮转 ----------
 
 # 超过 $2 字节（默认 5MB）就归档成 .1 再清空。$1 = 日志路径
-# 返回值只表示「是否发生了轮转」：没超阈值时也返回 0，调用方不必区分。
+# 返回 0 表示未到阈值或轮转成功；移动、清空或权限设置失败必须非零。
 # 必须在进程打开该日志的 fd **之前**调用：mv 之后旧 inode 仍被持有，
 # 晚开会把内容写进已经归档的那份里。
 magpie_rotate_log() {
@@ -646,9 +646,12 @@ magpie_rotate_log() {
   _max=${2:-5242880}
   _sz=$(stat -c %s "$_f" 2>/dev/null)
   [ -n "$_sz" ] && [ "$_sz" -gt "$_max" ] 2>/dev/null || return 0
-  mv -f "$_f" "$_f.1" 2>/dev/null || return 0
-  : > "$_f" 2>/dev/null
-  chmod 600 "$_f" 2>/dev/null
+  # mv 失败时绝不能继续截断源文件；重定向放在子 shell 内，避免特殊内建
+  # 的 open 失败直接退出调用者，而不是带回一个可检查的失败码。
+  mv -f "$_f" "$_f.1" 2>/dev/null || return 1
+  chmod 600 "$_f.1" 2>/dev/null || return 1
+  ( umask 077; : > "$_f" ) 2>/dev/null || return 1
+  chmod 600 "$_f" 2>/dev/null || return 1
   # 只做轮转，不写说明行：调用方的日志措辞不一样
   # （magpie.service 走 log Info 带 [Info] 前缀，service.sh 走裸时间戳）。
   return 0
@@ -656,16 +659,17 @@ magpie_rotate_log() {
 
 # 服务运行中、进程仍以 O_APPEND 持有日志时用 copytruncate：先复制为 .1，
 # 再原地清空；O_APPEND 的写入位置随之回到开头，不留空洞。
-# $1 = 日志路径，$2 = 阈值字节。真的发生截断才返回 0。
+# $1 = 日志路径，$2 = 阈值字节。0 = 已截断，1 = 无需轮转，2 = 操作失败。
 magpie_truncate_log() {
   _f=$1
   _max=${2:-5242880}
   _sz=$(stat -c %s "$_f" 2>/dev/null)
   [ -n "$_sz" ] && [ "$_sz" -gt "$_max" ] 2>/dev/null || return 1
-  cp -f "$_f" "$_f.1" 2>/dev/null || return 1
-  chmod 600 "$_f.1" 2>/dev/null
-  : > "$_f" 2>/dev/null
-  chmod 600 "$_f" 2>/dev/null
+  ( umask 077; cp -f "$_f" "$_f.1" ) 2>/dev/null || return 2
+  # 两份文件的权限都确认后才清空源；任一失败都保留原日志内容。
+  chmod 600 "$_f.1" 2>/dev/null || return 2
+  chmod 600 "$_f" 2>/dev/null || return 2
+  ( : > "$_f" ) 2>/dev/null || return 2
   return 0
 }
 
