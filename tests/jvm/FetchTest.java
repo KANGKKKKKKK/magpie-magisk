@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.security.KeyStore;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -73,10 +74,27 @@ public final class FetchTest {
         final String[] base = new String[1];
         CountDownLatch beforeHeaders = new CountDownLatch(1), sendHeaders = new CountDownLatch(1);
         CountDownLatch firstByte = new CountDownLatch(1), finishBody = new CountDownLatch(1);
+        AtomicInteger secureRequests = new AtomicInteger();
         secure.createContext("/", ex -> {
+            secureRequests.incrementAndGet();
             String p = ex.getRequestURI().getPath();
             if (p.equals("/redirect")) {
                 ex.getResponseHeaders().add("Location", base[0] + "/file");
+                ex.sendResponseHeaders(302, -1);
+            } else if (p.equals("/redirect-relative")) {
+                ex.getResponseHeaders().add("Location", "file");
+                ex.sendResponseHeaders(302, -1);
+            } else if (p.equals("/fragment-relative")) {
+                ex.getResponseHeaders().add("Location", "file#blocked");
+                ex.sendResponseHeaders(302, -1);
+            } else if (p.equals("/fragment-absolute")) {
+                ex.getResponseHeaders().add("Location", base[0] + "/file#blocked");
+                ex.sendResponseHeaders(302, -1);
+            } else if (p.equals("/fragment-only")) {
+                ex.getResponseHeaders().add("Location", "#blocked");
+                ex.sendResponseHeaders(302, -1);
+            } else if (p.equals("/fragment-empty")) {
+                ex.getResponseHeaders().add("Location", "/file#");
                 ex.sendResponseHeaders(302, -1);
             } else if (p.equals("/downgrade")) {
                 ex.getResponseHeaders().add("Location", plainBase + "/file");
@@ -137,6 +155,27 @@ public final class FetchTest {
                 && java.util.Arrays.equals(Files.readAllBytes(out.toPath()), body), "");
         check("跟随 https 跳转", Fetch.run(new String[]{base[0] + "/redirect", o, "1000000", "5", "20"}) == 0
                 && out.length() == body.length, "");
+        check("跟随不带片段的相对 https 跳转", Fetch.run(new String[]{base[0] + "/redirect-relative", o,
+                "1000000", "5", "20"}) == 0 && out.length() == body.length, "");
+        for (String route : new String[]{"/fragment-relative", "/fragment-absolute", "/fragment-only", "/fragment-empty"}) {
+            int before = secureRequests.get();
+            int rc = Fetch.run(new String[]{base[0] + route, o, "1000000", "5", "20"});
+            check("拒绝片段跳转且不请求去片段后的 URL " + route,
+                    rc == 4 && secureRequests.get() == before + 1, "rc=" + rc);
+            check("拒绝片段跳转不覆盖已有输出 " + route,
+                    java.util.Arrays.equals(Files.readAllBytes(out.toPath()), body), "output changed");
+        }
+        for (String fragment : new String[]{"#blocked", "#"}) {
+            int before = secureRequests.get();
+            String url = base[0] + "/file" + fragment;
+            int rc = Fetch.run(new String[]{url, o, "1000000", "5", "20"});
+            check("初始 URL 带片段不合规且不发请求 " + fragment,
+                    !Fetch.allowed(url) && rc == 3 && secureRequests.get() == before, "rc=" + rc);
+            check("初始片段被拒不覆盖已有输出 " + fragment,
+                    java.util.Arrays.equals(Files.readAllBytes(out.toPath()), body), "output changed");
+        }
+        check("转义井号不是 URL 片段", Fetch.allowed(base[0] + "/file%23name"), "encoded path rejected");
+        check("空主机仍不合规", !Fetch.allowed("https:///file"), "empty host accepted");
         check("拒绝跳转到 http", Fetch.run(new String[]{base[0] + "/downgrade", o, "1000000", "5", "20"}) == 3, "");
         check("跳转次数有上限", Fetch.run(new String[]{base[0] + "/loop", o, "1000000", "5", "20"}) == 4, "");
         check("HTTP 错误码失败", Fetch.run(new String[]{base[0] + "/missing", o, "1000000", "5", "20"}) == 4, "");

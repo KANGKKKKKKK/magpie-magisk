@@ -1,7 +1,7 @@
 # 测试
 
 六套脚本都在临时目录运行，并用桩替代服务进程；不会操作真实运行的 magpie。
-当前文档计数为 1138 条断言（111 + 111 + 131 + 286 + 313 + 186），另有 470 条 JVM 用例（`ClassifyTest` 21、`TileStateTest` 28、`SelfCheckTest` 378、`ShellTest` 16、`SerialExecutorTest` 8、`FetchTest` 19）。
+当前文档计数为 1303 条断言（123 + 117 + 131 + 332 + 414 + 186），另有 517 条 JVM 用例（`ClassifyTest` 21、`TileStateTest` 28、`SelfCheckTest` 381、`ShellTest` 45、`SerialExecutorTest` 8、`FetchTest` 34）。
 
 - **桌面 Linux**：公共入口为 `sh tests/run-all.sh`；JVM 直接编译生产类，不再复制磁贴判定实现。计数描述当前套件，实际通过情况以对应运行记录为准。
 - **兼容 Shell**：早先的 `test-service` / `test-action` 分别有 283 / 121 条断言在 Linux 的 dash、BusyBox ash、mksh 下通过；不是当前版本的运行记录，也不是 Android 真机或全套集成通过声明。
@@ -10,14 +10,14 @@
 
 | 套件 | 断言数 | 测什么 |
 | --- | --- | --- |
-| `test-install.sh` | 111 | 安装预检、二次确认时间窗口（正常、零、恰好边界、过期、未来）、下载、互斥及事务回退 |
-| `test-watchdog.sh` | 111 | 完整看门狗循环；虚拟单调时钟、退避与稳定恢复、unknown 或停止、OOM 修正前的实例和目录核验 |
+| `test-install.sh` | 123 | 安装目录与文件权限、安装预检、二次确认时间窗口（正常、零、恰好边界、过期、未来）、下载、互斥及事务回退 |
+| `test-watchdog.sh` | 117 | 完整看门狗循环；虚拟单调时钟、pending 启动、退避与稳定恢复、unknown 或停止、OOM 修正前的实例和目录核验 |
 | `test-action.sh` | 131 | `[执行]` 菜单：安装、一键启停、子命令、仅本机重试、控制器和浏览器交接、Nova 前台保护、本体坏/缺时可停止旧服务但不可先改监听配置、unknown 失败关闭 |
-| `test-service.sh` | 286 | 配置语法错误回退、同端口拒绝、卸载失败路径清理 CLI 链接、版本缓存、进程清理、开机目录、配置路径、DNS 生成、状态输出与配置来源、看门狗等开机、服务脱离调用者会话、本体缺失/损坏时重启不停旧进程、卸载/禁用门槛、已核验的面板地址、停止请求身份及原子发布/陈旧回收 |
-| `test-lib.sh` | 313 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置生成 |
+| `test-service.sh` | 332 | 配置语法错误回退、同端口拒绝、卸载失败路径清理 CLI 链接、版本缓存、进程清理、开机目录、配置路径、DNS 生成、状态输出与配置来源、看门狗等开机、服务脱离调用者会话、pending 慢启动、日志轮转失败告警、共享 PATH 链接不覆盖、本体缺失/损坏时重启不停旧进程、卸载/禁用门槛、已核验的面板地址、停止请求身份及原子发布/陈旧回收 |
+| `test-lib.sh` | 414 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转失败关闭、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置原子发布与并发不覆盖、描述转义防注入 |
 | `test-tile-check.sh` | 186 | 自查完成标记、主用户磁贴列表、命令失败、安装/服务/绘制/进程/cgroup 未知值与只读取数 |
 
-公共入口另跑 230 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、设置页回调 4、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态 16（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7。另外用 `node --test tests/test-webui.js` 跑 18 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
+公共入口另跑 238 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、设置页回调 4、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态与描述写入 24（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7。另外用 `node --test tests/test-webui.js` 跑 19 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
 
 公共入口使用 Python 绑定随机回环端口后才生成夹具，为各套件单独指定 `TEST_BASE`；按照同一次运行的返回码与 PASS/FAIL/SKIP 输出核对中英文 README 与本页的计数，不再为计数重复跑整套。CHANGELOG 只要求存在当前版本或「未发布」节，不要求罗列测试计数。
 

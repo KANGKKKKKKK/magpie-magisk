@@ -176,6 +176,16 @@ eq "$(count '^auto-start$' "$WD/verbs")" 12 '仅调用控制器自动入口'
 echo "     rc1 下一轮等待：$(col 3)"
 
 
+echo '== 2b rc5 pending：正常巡检间隔，不增失败计数或退避'
+build 12; put_elf
+printf 'exit 5\n' > "$WD/start.sh"
+run_loop
+eq "$(col 3)" '30 30 30 30 30 30 30 30 30 30 30 30' 'pending 保持正常巡检间隔'
+eq "$(col 4)" '0 0 0 0 0 0 0 0 0 0 0 0' 'pending 不增加失败计数'
+eq "$(count '启动请求已提交，仍在确认（pending）' "$WD/run/watchdog.log")" 12 '每次 pending 点明尚未确认'
+eq "$(count '拉起失败\|很快退出' "$WD/run/watchdog.log")" 0 'pending 不写启动失败或快速退出'
+eq "$(count '^auto-start$' "$WD/verbs")" 12 'pending 后按原巡检节奏继续自动核验'
+
 echo '== 3 rc0 后进程立即消失：自己的退避不能算稳定运行'
 build 12; put_elf
 printf 'exit 0\n' > "$WD/start.sh"

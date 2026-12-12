@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Offline process-state producer/doctor tests using the real lib.sh helpers.
 
-Only filesystem roots are remapped: proc data, pidof, the binary and controller
-are fixtures. The doctor prefix ends before [2/10], so no network/tile checks run.
+Filesystem roots are remapped: proc data, pidof, the binary and controller
+are fixtures. Description tests override only sandbox helpers/commands, never
+production hooks. The doctor prefix ends before [2/10], so no network/tile checks run.
 --snapshots feeds actual status.sh JSON to test-webui.js for end-to-end coverage.
 """
 import json
@@ -73,7 +74,7 @@ exit "$PIDOF_RC"
         self.stub('bin/getconf', 'echo 100\n')
         self.stub('bin/ip', 'echo "2: wlan0 inet 192.0.2.5/24 scope global wlan0"\n')
         self.stub('data/bin/magpie', '[ "$1" = --version ] || exit 99\necho "magpie 1.2.3"\n')
-        self.stub('adb/ksud', 'printf "%s\\n" "$*" >> "$TEST_KSU_CALLS"\n')
+        self.stub('adb/ksud', 'printf "%s\\0" "$@" >> "$TEST_KSU_CALLS"\n')
         self.stub('module/scripts/magpie.service', '''[ "$1" = panel-url ] || exit 99
 printf 'panel-url\n' >> "$TEST_CONTROLLER_CALLS"
 printf 'http://127.0.0.1:3430/\n'
@@ -133,6 +134,31 @@ printf 'http://127.0.0.1:3430/\n'
     def snapshot(self):
         return json.loads((self.web / 'status.json').read_text())
 
+    def cache_version(self, version):
+        binary = (self.path / 'data/bin/magpie').stat()
+        key = f'{binary.st_ino}:{binary.st_size}:{binary.st_mtime_ns // 1_000_000_000}'
+        self.write('data/run/.version', f'{key} {version}\n')
+
+    def ksu_calls(self):
+        raw = (self.path / 'ksu.calls').read_bytes()
+        if not raw.endswith(b'\0'):
+            raise ValueError('ksud argv must be NUL-terminated')
+        argv = raw[:-1].decode('utf-8').split('\0')
+        if len(argv) % 5:
+            raise ValueError('ksud calls must each have exactly five arguments')
+        return [argv[i:i + 5] for i in range(0, len(argv), 5)]
+
+    def override_command(self, name, body):
+        command = self.path / 'bin' / name
+        self.env['TEST_REAL_COMMAND'] = str(command.resolve(strict=True))
+        command.unlink()  # Never write through the allowlist symlink to a host tool.
+        self.stub('bin/' + name, body + '\nexec "$TEST_REAL_COMMAND" "$@"\n')
+
+    def override_lan_ip(self, value):
+        self.env['TEST_LAN_IP'] = value
+        with (self.scripts / 'lib.sh').open('a') as f:
+            f.write('\nlan_ip() { printf "%s" "$TEST_LAN_IP"; }\n')
+
     def doctor(self):
         return self.run(self.scripts / 'doctor.sh')
 
@@ -154,6 +180,32 @@ class ProcessStatusTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         self.assertNotIn(SECRET, result.stdout)
+
+    def assert_property_publication_failure(self, command, body):
+        prop = self.box.scripts.parent / 'module.prop'
+        prop.chmod(0o640)
+        os.utime(prop, ns=(EPOCH * 1_000_000_000, EPOCH * 1_000_000_000))
+        original = prop.read_bytes()
+        before = prop.stat()
+        entries = sorted(p.name for p in prop.parent.iterdir())
+        hit = self.box.path / 'failure.hit'
+        self.box.env.update(TEST_PROP=str(prop), TEST_PROP_DIR=str(prop.parent),
+                            TEST_FAILURE_HIT=str(hit))
+        self.box.override_command(command, body)
+        result = self.box.produce()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout + result.stderr, '')
+        self.assertEqual(hit.read_text(), 'injected\n')
+        self.assertEqual(prop.read_bytes(), original)
+        after = prop.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns, after.st_mode),
+                         (before.st_ino, before.st_mtime_ns, before.st_mode))
+        self.assertEqual(sorted(p.name for p in prop.parent.iterdir()), entries)
+        self.assertEqual(list(prop.parent.glob('.module.prop.*')), [])
+        # The injected command only fails property publication, not earlier outputs.
+        self.assertIs(self.box.snapshot()['running'], True)
+        self.assertTrue((self.box.web / 'lastlog.txt').is_file())
+        self.assertEqual(len(self.box.ksu_calls()), 1)
 
     def assert_unknown(self, data):
         self.assertIn('running', data)
@@ -213,12 +265,115 @@ class ProcessStatusTest(unittest.TestCase):
                 self.success(self.box.produce())
                 desc = (self.box.path / 'module/module.prop').read_text()
                 self.assertIn('[' + label + ']', desc)
-                calls = (self.box.path / 'ksu.calls').read_text().splitlines()
-                self.assertIn('[' + label + ']', calls[-1])
-                self.assertNotIn(SECRET, desc + '\n'.join(calls))
+                calls = self.box.ksu_calls()
+                self.assertEqual(calls[-1][:4], ['module', 'config', 'set', 'override.description'])
+                self.assertIn('[' + label + ']', calls[-1][4])
+                self.assertNotIn(SECRET, desc + json.dumps(calls))
                 if name == 'pidof_denied':
                     self.assertNotIn('已停止', desc)
                     self.assertNotIn('192.0.2.5', desc)
+
+    def test_cached_version_description_is_literal_and_second_write_is_a_noop(self):
+        # Fresh --version output is numerically extracted; a matching cache is not.
+        # Include literal backslash escapes so echo implementations cannot reinterpret them.
+        payload = r'1.2.3\branch\nnext&value#' + '\r' + 'injected=not-a-key'
+        self.box.cache_version(payload)
+        original = ('id=magpie\nname=Fixture & # metadata\n'
+                    'description=fixture-original\nversion=unchanged\n'
+                    'versionCode=7\nauthor=fixture\n\n')
+        self.box.write('module/module.prop', original)
+        prop = self.box.scripts.parent / 'module.prop'
+        self.success(self.box.produce())
+        normalized = payload.replace('\r', '')
+        description = f'[运行中] v{normalized} | 配置候选：192.0.2.5:3425'
+        expected = original.replace('description=fixture-original\n',
+                                    f'description={description}\n').encode()
+        self.assertEqual(prop.read_bytes(), expected)
+        self.assertEqual(prop.read_bytes().count(b'\n'), original.count('\n'))
+        self.assertEqual(self.box.snapshot()['version'], normalized)
+        self.assertTrue((self.box.path / 'data/run/.version').read_bytes().endswith(
+            (payload + '\n').encode()))
+        self.assertEqual(prop.stat().st_mode & 0o777, 0o644)
+        # An old timestamp makes the no-rewrite assertion independent of clock resolution.
+        os.utime(prop, ns=(EPOCH * 1_000_000_000, EPOCH * 1_000_000_000))
+        before = prop.stat()
+        self.success(self.box.produce())
+        after = prop.stat()
+        self.assertEqual(prop.read_bytes(), expected)
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(list(prop.parent.glob('.module.prop.*')), [])
+
+    def test_fresh_binary_version_still_extracts_only_numeric_triplet(self):
+        self.box.env['TEST_VERSION_OUT'] = r'prefix\branch&value#' + '\r\nmagpie 4.5.6 extra=ignored'
+        self.box.stub('data/bin/magpie', '[ "$1" = --version ] || exit 99\n'
+                      'printf "%s\\n" "$TEST_VERSION_OUT"\n')
+        self.success(self.box.produce())
+        self.assertEqual(self.box.snapshot()['version'], '4.5.6')
+        self.assertEqual((self.box.scripts.parent / 'module.prop').read_text(),
+                         'id=magpie\ndescription=[运行中] v4.5.6 | 配置候选：192.0.2.5:3425\n')
+
+    def test_ksud_receives_one_raw_normalized_description_argument(self):
+        # Only the copied test lib changes; production lan_ip still validates addresses.
+        payload = r'192.0.2.5\branch\nnext&value#' + '\r\n' + 'tail'
+        self.box.override_lan_ip(payload)
+        normalized = payload.replace('\r', '').replace('\n', '')
+        for count, icon in enumerate(('0', '1'), start=1):
+            with self.subTest(icon=icon):
+                self.box.env['MAGPIE_ICON'] = icon
+                self.success(self.box.produce())
+                label = '[运行中]' if icon == '0' else '🟢 运行中'
+                calls = self.box.ksu_calls()
+                self.assertEqual(len(calls), count)
+                self.assertEqual(calls[-1], ['module', 'config', 'set', 'override.description',
+                                           f'{label} | 配置候选：{normalized}:3425'])
+                description = f'{label} v1.2.3 | 配置候选：{normalized}:3425'
+                self.assertEqual((self.box.scripts.parent / 'module.prop').read_bytes(),
+                                 f'id=magpie\ndescription={description}\n'.encode())
+
+    def test_property_partial_sed_failure_preserves_original(self):
+        self.assert_property_publication_failure('sed', '''
+if [ "$#" -eq 2 ] && [ "$2" = "$TEST_PROP" ]; then
+  printf 'injected\\n' > "$TEST_FAILURE_HIT"
+  printf 'id=partial\\ndescription=must-not-publish\\n'
+  exit 71
+fi
+''')
+
+    def test_property_empty_sed_output_preserves_original(self):
+        self.assert_property_publication_failure('sed', '''
+if [ "$#" -eq 2 ] && [ "$2" = "$TEST_PROP" ]; then
+  printf 'injected\\n' > "$TEST_FAILURE_HIT"
+  exit 0
+fi
+''')
+
+    def test_property_chmod_failure_preserves_original(self):
+        self.assert_property_publication_failure('chmod', '''
+if [ "$#" -eq 2 ] && [ "$1" = 644 ]; then
+  case "$2" in "$TEST_PROP_DIR"/.module.prop.new.*)
+    printf 'injected\\n' > "$TEST_FAILURE_HIT"
+    exit 72 ;;
+  esac
+fi
+''')
+
+    def test_property_mv_failure_preserves_original(self):
+        self.assert_property_publication_failure('mv', '''
+if [ "$#" -eq 3 ] && [ "$1" = -f ] && [ "$3" = "$TEST_PROP" ]; then
+  case "$2" in "$TEST_PROP_DIR"/.module.prop.new.*)
+    printf 'injected\\n' > "$TEST_FAILURE_HIT"
+    exit 73 ;;
+  esac
+fi
+''')
+
+    def test_property_mktemp_failure_preserves_original(self):
+        self.assert_property_publication_failure('mktemp', '''
+case "$1" in "$TEST_PROP_DIR"/.module.prop.new.XXXXXX)
+  printf 'injected\\n' > "$TEST_FAILURE_HIT"
+  exit 74 ;;
+esac
+''')
 
     def test_leftover_uninstall_marker_offers_conditional_recovery(self):
         self.box.set_case('no_process')

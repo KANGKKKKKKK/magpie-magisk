@@ -249,13 +249,68 @@ echo "== 12 日志轮转"
 _rl=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/rl-$$")
 mkdir -p "$_rl" 2>/dev/null
 printf 'x' > "$_rl/a.log"
-magpie_rotate_log "$_rl/a.log" 1000
-[ -s "$_rl/a.log" ] && ok "没超阈值时不轮转" || bad "没超阈值却轮转了"
+magpie_rotate_log "$_rl/a.log" 1000; _rc=$?
+[ "$_rc" -eq 0 ] && [ -s "$_rl/a.log" ] && ok "没超阈值时成功返回且不轮转" || bad "没超阈值却轮转或失败"
 # 造一个超过阈值的文件
 i=0; while [ "$i" -lt 20 ]; do printf 'yyyyyyyyyy' >> "$_rl/a.log"; i=$((i + 1)); done
-magpie_rotate_log "$_rl/a.log" 100
-if [ -f "$_rl/a.log.1" ] && [ ! -s "$_rl/a.log" ]; then ok "超阈值时归档并清空"
+magpie_rotate_log "$_rl/a.log" 100; _rc=$?
+if [ "$_rc" -eq 0 ] && [ -f "$_rl/a.log.1" ] && [ ! -s "$_rl/a.log" ]; then ok "超阈值时归档并清空"
 else bad "轮转结果不对（.1 存在=$( [ -f "$_rl/a.log.1" ] && echo y || echo n) 大小=$(stat -c %s "$_rl/a.log" 2>/dev/null)）"; fi
+[ "$(stat -c %a "$_rl/a.log")" = 600 ] && [ "$(stat -c %a "$_rl/a.log.1")" = 600 ] &&
+  ok "轮转后的源与归档都为 600" || bad "轮转日志权限不安全"
+
+# 故障注入限制在子 shell；不让函数替身影响后面的测试或真实文件。
+printf source-sentinel > "$_rl/mv.log"
+printf archive-sentinel > "$_rl/mv.log.1"
+( mv() { return 1; }; magpie_rotate_log "$_rl/mv.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && ok "mv 失败必须非零返回" || bad "mv 失败被吞掉"
+[ "$(cat "$_rl/mv.log")" = source-sentinel ] && [ "$(cat "$_rl/mv.log.1")" = archive-sentinel ] &&
+  ok "mv 失败保留源日志和旧归档" || bad "mv 失败仍截断源或覆盖归档"
+
+printf chmod-sentinel > "$_rl/chmod.log"
+( chmod() { return 1; }; magpie_rotate_log "$_rl/chmod.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/chmod.log.1")" = chmod-sentinel ] &&
+  ok "归档 chmod 失败非零返回且保留归档内容" || bad "归档 chmod 失败仍报成功或丢内容"
+printf source-mode-sentinel > "$_rl/source-mode.log"
+( chmod() { [ "$2" != "$_rl/source-mode.log" ] && command chmod "$@"; }
+  magpie_rotate_log "$_rl/source-mode.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/source-mode.log.1")" = source-mode-sentinel ] &&
+  ok "新日志 chmod 失败不能报告轮转成功" || bad "新日志 chmod 失败被吞掉"
+printf truncate-sentinel > "$_rl/truncate.log"
+( mv() { command mv "$@" && mkdir "$_rl/truncate.log"; }
+  magpie_rotate_log "$_rl/truncate.log" 1 ); _rc=$?
+[ "$_rc" -ne 0 ] && [ "$(cat "$_rl/truncate.log.1")" = truncate-sentinel ] &&
+  ok "截断重定向失败可返回非零而非退出调用 shell" || bad "截断失败仍报成功或丢归档"
+
+printf x > "$_rl/copy-small.log"
+magpie_truncate_log "$_rl/copy-small.log" 100; _rc=$?
+[ "$_rc" -eq 1 ] && [ "$(cat "$_rl/copy-small.log")" = x ] &&
+  ok "copytruncate 未到阈值返回 1 且不改源" || bad "copytruncate 无需操作的结果不对"
+printf copy-sentinel > "$_rl/copy.log"
+magpie_truncate_log "$_rl/copy.log" 1; _rc=$?
+[ "$_rc" -eq 0 ] && [ ! -s "$_rl/copy.log" ] && [ "$(cat "$_rl/copy.log.1")" = copy-sentinel ] &&
+  [ "$(stat -c %a "$_rl/copy.log")" = 600 ] && [ "$(stat -c %a "$_rl/copy.log.1")" = 600 ] &&
+  ok "copytruncate 成功才返回 0，归档完整且权限 600" || bad "copytruncate 成功路径不完整"
+for _fault in cp archive-chmod source-chmod truncate; do
+  _copy="$_rl/copy-$_fault.log"
+  printf copy-failure-sentinel > "$_copy"
+  (
+    case "$_fault" in
+      cp) cp() { return 1; } ;;
+      archive-chmod) chmod() { return 1; } ;;
+      source-chmod) chmod() { [ "$2" != "$_copy" ] && command chmod "$@"; } ;;
+      truncate) chmod() {
+        command chmod "$@" || return 1
+        [ "$2" != "$_copy" ] || { command mv "$_copy" "$_copy.saved" && mkdir "$_copy"; }
+      } ;;
+    esac
+    magpie_truncate_log "$_copy" 1
+  ); _rc=$?
+  [ "$_rc" -eq 2 ] && ok "copytruncate $_fault 失败返回专用错误码 2" || bad "copytruncate $_fault 失败码错误：$_rc"
+  if [ "$_fault" = truncate ]; then _copy="$_copy.saved"; fi
+  [ "$(cat "$_copy")" = copy-failure-sentinel ] &&
+    ok "copytruncate $_fault 失败保留源内容" || bad "copytruncate $_fault 失败丢失源内容"
+done
 rm -rf "$_rl" 2>/dev/null
 
 echo "== 13 磁贴 App 的版本比较"
@@ -451,34 +506,244 @@ for h in ::ffff:192.168.1.1 ::FFFF:8.8.8.8 0.0.0.0 192.168.1.1; do
 done
 
 echo "== 17 用户配置的生成（seed_user_config）"
-# README 让用户改 /data/adb/magpie/scripts/magpie.config，但以前没人创建它。
-# 这里直接从 service.sh 原文抽函数来跑，脚本改了测试会跟着改。
-_sd="${TEST_BASE:-$_TMPBASE/magpie-seed-test}"
-rm -rf "$_sd"; mkdir -p "$_sd/scripts" "$_sd/run"
-cp "$HERE/../scripts/magpie.config" "$_sd/scripts/magpie.config"
-: > "$_sd/run/w.log"
-if grep -q '^seed_user_config()' "$HERE/../service.sh"; then
-  MP="$_sd/data"; MODDIR="$_sd"; WATCH_LOG="$_sd/run/w.log"
-  eval "$(sed -n '/^seed_user_config()/,/^}/p' "$HERE/../service.sh")"
-  seed_user_config
-  _cfg="$MP/scripts/magpie.config"
-  [ -f "$_cfg" ] && ok "首次调用生成了用户配置" || bad "没有生成用户配置"
-  _perm=$(stat -c %a "$_cfg" 2>/dev/null)
-  [ "$_perm" = "600" ] && ok "权限 600" || bad "权限是 $_perm，应为 600"
-  # 用户改过之后不能再被覆盖
-  echo "# 用户改过" >> "$_cfg"
-  seed_user_config
-  if [ "$(tail -1 "$_cfg")" = "# 用户改过" ]; then ok "已存在时不覆盖用户改动"
-  else bad "把用户的配置覆盖掉了"; fi
-  # 不留下临时文件
-  case "$(ls "$MP/scripts" 2>/dev/null | tr '\n' ' ')" in
-    *tmp*) bad "留下了临时文件" ;;
-    *) ok "没有残留临时文件" ;;
+# 抽取生产函数；所有配置均为合成夹具，不运行 service.sh 的启动/看门狗入口。
+# 用本轮目录下的独立子目录，不能 rm -rf 整个 TEST_BASE。
+_sd_parent=${TEST_BASE:-${TMPDIR:-$_TMPBASE}}
+mkdir -p "$_sd_parent" || exit 1
+_sd=$(mktemp -d "$_sd_parent/magpie-seed-test.XXXXXX") || exit 1
+seed_fixture() {
+  _sd_case="$_sd/$1"
+  _sd_cfg="$_sd_case/data/scripts/magpie.config"
+  _sd_log="$_sd_case/run/w.log"
+  mkdir -p "$_sd_case/module/scripts" "$_sd_case/data/scripts" "$_sd_case/run" || exit 1
+  printf '# DEFAULT begin\nMAGPIE_ADDR=127.0.0.1:3425\n# DEFAULT end\n' > "$_sd_case/module/scripts/magpie.config"
+  printf '# USER begin\nMAGPIE_ADDR=127.0.0.1:9342\n# USER end\n' > "$_sd_case/kept.config"
+  : > "$_sd_log"
+}
+seed_place_target() {
+  case "$1" in
+    file) command cp "$_sd_case/kept.config" "$2" ;;
+    dangling) command ln -s "$_sd_case/missing.config" "$2" ;;
+    symlink)
+      command cp "$_sd_case/kept.config" "$_sd_case/linked.config" &&
+        command ln -s "$_sd_case/linked.config" "$2" ;;
+    directory)
+      command mkdir "$2" && command cp "$_sd_case/kept.config" "$2/kept" ;;
+    *) return 2 ;;
+  esac || return 2
+  stat -c '%d:%i:%a' "$2" > "$_sd_case/target.before"
+}
+seed_target_intact() {
+  [ -f "$_sd_case/target.before" ] &&
+    [ "$(stat -c '%d:%i:%a' "$_sd_cfg" 2>/dev/null)" = "$(cat "$_sd_case/target.before")" ] || return 1
+  case "$1" in
+    file) [ ! -L "$_sd_cfg" ] && cmp -s "$_sd_case/kept.config" "$_sd_cfg" ;;
+    dangling)
+      [ -L "$_sd_cfg" ] && [ ! -e "$_sd_cfg" ] &&
+        [ "$(readlink "$_sd_cfg")" = "$_sd_case/missing.config" ] ;;
+    symlink)
+      [ -L "$_sd_cfg" ] && [ "$(readlink "$_sd_cfg")" = "$_sd_case/linked.config" ] &&
+        cmp -s "$_sd_case/kept.config" "$_sd_case/linked.config" ;;
+    directory)
+      [ -d "$_sd_cfg" ] && [ ! -L "$_sd_cfg" ] &&
+        [ "$(ls -A "$_sd_cfg")" = kept ] && cmp -s "$_sd_case/kept.config" "$_sd_cfg/kept" ;;
+    *) return 2 ;;
   esac
-  rm -rf "$_sd"
+}
+seed_run() (
+  # 命令桩只在子 shell 中生效，不污染后续 lib/process/status 测试。
+  _sd_mode=$1; _sd_id=${2:-single}
+  MP="$_sd_case/data"; MODDIR="$_sd_case/module"; WATCH_LOG="$_sd_log"
+  if [ "$_sd_mode" = concurrent ]; then
+    MODDIR="$_sd_case/module-$_sd_id"; WATCH_LOG="$_sd_case/run/$_sd_id.log"
+  fi
+  ln() {
+    printf '%s\n' "$*" >> "$_sd_case/publication.calls" || return 2
+    [ "$#" = 3 ] && [ "$1" = -T ] &&
+      [ "${2%/*}" = "$MP/scripts" ] && [ "$3" = "$MP/scripts/magpie.config" ] &&
+      [ "$(stat -c %a "$2")" = 600 ] && cmp -s "$2" "$MODDIR/scripts/magpie.config" || return 2
+    : > "$_sd_case/ready.$_sd_id"
+    case "$_sd_mode" in
+      race-*)
+        # 必须在入口 guard 之后、真实发布命令之内抢占目标，否则不是竞态回归。
+        seed_place_target "${_sd_mode#race-}" "$3" || return 2 ;;
+      fail-link) return 1 ;;
+      concurrent)
+        _sd_wait=0
+        while [ ! -e "$_sd_case/release" ]; do
+          [ "$_sd_wait" -lt 10 ] || return 2
+          sleep 1; _sd_wait=$((_sd_wait + 1))
+        done ;;
+    esac
+    command ln "$@"
+  }
+  cat() {
+    if [ "$_sd_mode" = fail-copy ]; then
+      : > "$_sd_case/copy.called"
+      printf '# incomplete copy\n'
+      return 1
+    fi
+    command cat "$@"
+  }
+  rm() {
+    [ "$_sd_mode" != fail-cleanup ] || return 1
+    command rm "$@"
+  }
+  mkdir() {
+    [ "$_sd_mode" != fail-mkdir ] || return 1
+    command mkdir "$@"
+  }
+  mktemp() {
+    [ "$_sd_mode" != fail-mktemp ] || return 1
+    command mktemp "$@"
+  }
+  seed_user_config
+)
+seed_expect_rc() {
+  [ "$_sd_last_rc" = "$1" ] && ok "$2" || bad "$2（rc=$_sd_last_rc，期望 $1）"
+}
+seed_expect_log() {
+  case "$1" in
+    none) [ ! -s "$_sd_log" ] ;;
+    generated)
+      grep -q '已生成用户配置 ' "$_sd_log" && ! grep -Eq '跳过|失败' "$_sd_log" ;;
+    skipped)
+      grep -q '用户配置已存在，跳过 ' "$_sd_log" && ! grep -Eq '已生成用户配置|失败' "$_sd_log" ;;
+    copy-failed|link-failed|mkdir-failed|mktemp-failed)
+      case "$1" in
+        copy-failed) _sd_reason=复制默认配置失败 ;;
+        link-failed) _sd_reason=无法发布默认配置 ;;
+        mkdir-failed) _sd_reason=无法创建目录 ;;
+        mktemp-failed) _sd_reason=无法创建临时文件 ;;
+      esac
+      grep -q "生成用户配置失败（$_sd_reason） " "$_sd_log" &&
+        ! grep -Eq '已生成用户配置|跳过' "$_sd_log" ;;
+    cleanup-failed)
+      grep -q '临时文件清理失败 ' "$_sd_log" && [ "$(wc -l < "$_sd_log")" -eq 1 ] ;;
+    *) return 2 ;;
+  esac && ok "$2" || bad "$2"
+}
+seed_expect_no_tmp() {
+  _sd_tmp_label=$1
+  set -- "$_sd_case/data/scripts"/magpie.config.tmp.*
+  [ ! -e "$1" ] && [ ! -L "$1" ] && ok "$_sd_tmp_label" || bad "残留 seed 临时文件：$_sd_case"
+}
+seed_expect_called() {
+  [ -s "$_sd_case/publication.calls" ] &&
+    [ "$(wc -l < "$_sd_case/publication.calls")" -eq 1 ] && ok "$1" || bad "$1"
+}
+if grep -q '^seed_user_config() {' "$HERE/../service.sh"; then
+  eval "$(sed -n '/^seed_user_config()/,/^}/p' "$HERE/../service.sh")"
+  seed_fixture first
+  seed_run normal; _sd_last_rc=$?
+  seed_expect_rc 0 '首次生成返回 0'
+  [ -f "$_sd_cfg" ] && cmp -s "$_sd_case/module/scripts/magpie.config" "$_sd_cfg" &&
+    ok '首次生成完整的默认配置' || bad '首次生成的配置不完整'
+  [ "$(stat -c %a "$_sd_cfg" 2>/dev/null)" = 600 ] && ok '用户配置权限 600' || bad '用户配置权限不是 600'
+  seed_expect_called '首次生成调用一次原子发布'
+  [ -f "$_sd_case/ready.single" ] && ok '发布前已完成同目录 0600 副本' || bad '发布了未完成/非 0600 的副本'
+  seed_expect_log generated '首次生成记录成功而非跳过/失败'
+  seed_expect_no_tmp '首次生成没有残留临时文件'
+
+  # 入口前已存在的各种目标都应无操作，也不能误记为新生成。
+  for _sd_kind in file dangling symlink directory; do
+    seed_fixture "existing-$_sd_kind"
+    seed_place_target "$_sd_kind" "$_sd_cfg" || exit 1
+    seed_run normal; _sd_last_rc=$?
+    seed_expect_rc 0 "已存在的 $_sd_kind 目标返回 0"
+    seed_target_intact "$_sd_kind" && ok "已存在的 $_sd_kind 保留内容/链接/目录与 inode" || bad "改动了已存在的 $_sd_kind"
+    [ ! -e "$_sd_case/publication.calls" ] && ok "已存在的 $_sd_kind 不调用发布" || bad "已存在的 $_sd_kind 仍调用发布"
+    seed_expect_log none "已存在的 $_sd_kind 是无日志的入口 no-op"
+    seed_expect_no_tmp "已存在的 $_sd_kind 不产生临时文件"
+  done
+
+  for _sd_kind in file dangling symlink directory; do
+    seed_fixture "race-$_sd_kind"
+    seed_run "race-$_sd_kind"; _sd_last_rc=$?
+    seed_expect_rc 0 "发布时抢占的 $_sd_kind 目标返回 0"
+    seed_expect_called "$_sd_kind 竞态确实进入一次发布 wrapper"
+    [ -f "$_sd_case/ready.single" ] && ok "$_sd_kind 竞态发生在完整副本就绪后" || bad "$_sd_kind 竞态没有经过复制/入口 guard"
+    seed_target_intact "$_sd_kind" && ok "抢占的 $_sd_kind 保留内容/链接/目录与 inode" || bad "覆盖/污染了抢占的 $_sd_kind"
+    seed_expect_log skipped "$_sd_kind 竞态记录跳过而非成功/失败"
+    seed_expect_no_tmp "$_sd_kind 竞态清理临时文件"
+  done
+
+  seed_fixture fail-copy
+  seed_run fail-copy 2>/dev/null; _sd_last_rc=$?
+  seed_expect_rc 1 '复制失败返回 1'
+  [ -f "$_sd_case/copy.called" ] && [ ! -e "$_sd_case/publication.calls" ] &&
+    ok '部分复制失败后没有尝试发布' || bad '复制失败夹具未执行或仍尝试发布'
+  [ ! -e "$_sd_cfg" ] && [ ! -L "$_sd_cfg" ] && ok '复制失败没有最终配置' || bad '发布了部分复制的配置'
+  seed_expect_log copy-failed '复制失败有明确失败日志'
+  seed_expect_no_tmp '复制失败清理部分临时文件'
+
+  seed_fixture fail-link
+  seed_run fail-link; _sd_last_rc=$?
+  seed_expect_rc 1 '无目标的链接硬失败返回 1'
+  seed_expect_called '链接硬失败只尝试一次发布，不降级覆盖'
+  [ -f "$_sd_case/ready.single" ] && [ ! -e "$_sd_cfg" ] && [ ! -L "$_sd_cfg" ] &&
+    ok '链接失败发生在完整复制之后，未生成目标' || bad '链接硬失败未执行或仍生成目标'
+  seed_expect_log link-failed '链接硬失败记失败而非竞态跳过'
+  seed_expect_no_tmp '链接硬失败清理临时文件'
+
+  for _sd_mode in mkdir mktemp; do
+    seed_fixture "fail-$_sd_mode"
+    seed_run "fail-$_sd_mode"; _sd_last_rc=$?
+    seed_expect_rc 1 "$_sd_mode 失败返回 1"
+    [ ! -e "$_sd_cfg" ] && [ ! -e "$_sd_case/publication.calls" ] &&
+      ok "$_sd_mode 失败不发布配置" || bad "$_sd_mode 失败仍发布配置"
+    seed_expect_log "$_sd_mode-failed" "$_sd_mode 失败有明确日志"
+    seed_expect_no_tmp "$_sd_mode 失败没有临时文件"
+  done
+
+  seed_fixture fail-cleanup
+  seed_run fail-cleanup; _sd_last_rc=$?
+  seed_expect_rc 1 '发布后的临时文件清理失败返回 1'
+  cmp -s "$_sd_case/module/scripts/magpie.config" "$_sd_cfg" && ok '清理失败不破坏已完整发布的配置' || bad '清理失败破坏了最终配置'
+  seed_expect_log cleanup-failed '清理失败有明确日志，不静默返回成功'
+  set -- "$_sd_case/data/scripts"/magpie.config.tmp.*
+  [ "$#" -eq 1 ] && [ -f "$1" ] && ok '清理失败夹具确实留下一个临时文件' || bad '清理失败夹具没有触发'
+
+  # 两个 seeder 都走过入口 guard、完成各自不同的配置后，才一起放行 ln。
+  seed_fixture concurrent
+  for _sd_id in a b; do
+    mkdir -p "$_sd_case/module-$_sd_id/scripts"
+    printf '# BEGIN %s\nMAGPIE_ADDR=127.0.0.1:3425\nSEED=%s\n# END %s\n' "$_sd_id" "$_sd_id" "$_sd_id" > "$_sd_case/module-$_sd_id/scripts/magpie.config"
+  done
+  seed_run concurrent a & _sd_a_pid=$!
+  seed_run concurrent b & _sd_b_pid=$!
+  _sd_wait=0
+  while { [ ! -e "$_sd_case/ready.a" ] || [ ! -e "$_sd_case/ready.b" ]; } && [ "$_sd_wait" -lt 10 ]; do
+    sleep 1; _sd_wait=$((_sd_wait + 1))
+  done
+  [ -f "$_sd_case/ready.a" ] && [ -f "$_sd_case/ready.b" ] &&
+    [ ! -e "$_sd_cfg" ] && [ ! -L "$_sd_cfg" ] &&
+    ok '屏障确认两个完整副本均在最终路径发布前就绪' || bad '并发夹具未同时进入发布屏障'
+  : > "$_sd_case/release"
+  wait "$_sd_a_pid"; _sd_a_rc=$?
+  wait "$_sd_b_pid"; _sd_b_rc=$?
+  [ "$_sd_a_rc:$_sd_b_rc" = 0:0 ] && ok '并发 seeder 均返回 0' || bad "并发返回码 $_sd_a_rc:$_sd_b_rc"
+  if cmp -s "$_sd_cfg" "$_sd_case/module-a/scripts/magpie.config" ||
+     cmp -s "$_sd_cfg" "$_sd_case/module-b/scripts/magpie.config"; then
+    ok '并发结果是一份完整配置，不是混合/截断内容'
+  else
+    bad '并发结果不是任意一份完整配置'
+  fi
+  [ "$(stat -c %a "$_sd_cfg" 2>/dev/null)" = 600 ] && ok '并发生成的权限仍为 600' || bad '并发配置权限错误'
+  [ "$(wc -l < "$_sd_case/publication.calls")" -eq 2 ] && ok '两个并发 seeder 各发布一次' || bad '并发 seeder 没有各执行一次发布'
+  _sd_logs=$(cat "$_sd_case/run/a.log" "$_sd_case/run/b.log")
+  if [ "$(printf '%s\n' "$_sd_logs" | grep -c '已生成用户配置 ')" -eq 1 ] &&
+     [ "$(printf '%s\n' "$_sd_logs" | grep -c '用户配置已存在，跳过 ')" -eq 1 ] &&
+     ! printf '%s\n' "$_sd_logs" | grep -q '失败'; then
+    ok '并发日志恰好一次生成、一次跳过，无失败'
+  else
+    bad '并发日志分类错误'
+  fi
+  seed_expect_no_tmp '并发 seeder 均清理临时文件'
 else
-  bad "service.sh 里没有 seed_user_config"
+  bad 'service.sh 里没有可抽取的 seed_user_config() { 函数'
 fi
+rm -rf "$_sd"
 
 echo "== 18 桌面图标对账：限定包、User 0 与 disabled 小节"
 _tl="${TEST_BASE:-$_TMPBASE}/magpie-tl-test"
@@ -781,6 +1046,43 @@ rm "$_net6"
 [ "$(sh "$_netfx/probe.sh")" = unknown ] && ok "内核表不可读时不能当作端口关闭" || bad "把不可读误报为关闭"
 rm -rf "$_netfx"
 
+echo "== 19 sed_escape：描述转义，防止注入 module.prop"
+# 从 status.sh 里抽函数来单独测，不依赖其他脚本。
+_se="$HERE/../scripts/status.sh"
+if grep -q "^sed_escape()" "$_se" 2>/dev/null; then
+  eval "$(sed -n '/^sed_escape()/,/^}/p' "$_se")"
+  # 原样输出：普通版本号无变化
+  [ "$(sed_escape "v1.4.6")" = "v1.4.6" ] && ok "普通输入原样通过" || bad "普通输入被意外转义"
+  # 反斜杠 → \\
+  [ "$(sed_escape '1\.4\.6')" = '1\\.4\\.6' ] && ok "反斜杠转义" || bad "反斜杠转义失败：$(sed_escape '1\.4\.6')"
+  # & → \&
+  [ "$(sed_escape 'A&B')" = 'A\&B' ] && ok "& 转义" || bad "& 转义失败"
+  # # → \#
+  [ "$(sed_escape 'v1.4.6 #test')" = 'v1.4.6 \#test' ] && ok "# 转义" || bad "# 转义失败"
+  # 换行 → 移除
+  [ "$(sed_escape "$(printf 'L1\nL2')")" = "L1L2" ] && ok "换行被移除" || bad "换行未移除：$(sed_escape "$(printf 'L1\nL2')")"
+  # 组合攻击：换行 + & + #，转义后应为字面量、无换行
+  _result=$(sed_escape "$(printf 'A\nB&#C')")
+  [ "$_result" = 'AB\&\#C' ] && ok "组合 payload 转义为字面量" || bad "组合转义结果不对：$_result"
+  # 用 sed 替换验证：本轮独有子目录，避免并发测试或固定 /tmp 路径互相覆盖。
+  _se_parent=${TEST_BASE:-${TMPDIR:-$_TMPBASE}}
+  mkdir -p "$_se_parent" || exit 1
+  _se_dir=$(mktemp -d "$_se_parent/magpie-sed-escape.XXXXXX") || exit 1
+  _testfile="$_se_dir/test.prop"
+  printf 'key1=value1\ndescription=ORIGINAL\nkey2=value2\n' > "$_testfile"
+  _esc=$(sed_escape "$(printf 'INJECTED#\nX=y')")
+  sed "s#^description=.*#description=${_esc}#" "$_testfile" > "$_testfile.new" 2>/dev/null
+  # 仍应是 3 行：替换只发生在 description 行内，不产生新行
+  [ "$(wc -l < "$_testfile.new" | tr -d ' ')" = 3 ] && ok "sed 替换后行数不变，无注入行" || bad "sed 替换后行数不对：$(wc -l < "$_testfile.new")"
+  grep -q "^X=y$" "$_testfile.new" && bad "注入内容被写成独立行" || ok "注入内容未独立成行"
+  # 转义后 sed 还原成字面量：\# 写进文件就是 #，且不会被当成行尾
+  grep -q '^description=INJECTED#X=y$' "$_testfile.new" && ok "描述行按字面量写入" || bad "描述行内容不对：$(grep '^description=' "$_testfile.new")"
+  rm -rf "$_se_dir"
+else
+  bad "status.sh 里没有 sed_escape 函数"
+fi
+
+echo
 echo "结果： PASS $PASS ， FAIL $FAIL"
 
 [ "$FAIL" = "0" ] || exit 1

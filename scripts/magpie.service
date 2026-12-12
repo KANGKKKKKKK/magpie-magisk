@@ -102,7 +102,10 @@ rotate_log() {
   _sz=$(stat -c %s "$_f" 2>/dev/null)
   [ -n "$_sz" ] && [ "$_sz" -gt "$LOG_MAX_BYTES" ] 2>/dev/null || return 0
   if command -v magpie_rotate_log >/dev/null 2>&1; then
-    magpie_rotate_log "$_f" "$LOG_MAX_BYTES"
+    if ! magpie_rotate_log "$_f" "$LOG_MAX_BYTES"; then
+      log Warn "日志轮转失败（${_f##*/}）"
+      return 1
+    fi
   else
     log Warn "lib.sh 缺失, 日志轮转跳过（${_f##*/} 已超 5MB）"
     return 0
@@ -554,7 +557,9 @@ ensure_cli() {
       log Warn "保留已有的 $_p/magpie；模块包装器为 $_cli"
       continue
     fi
-    ln -s "$_cli" "$_p/magpie" 2>/dev/null && return 0
+    # -T 防止预查后出现的目录/目录链接被当成容器；不支持 -T 就跳过，
+    # 不退回 ln -s，也绝不加 -f 覆盖 root 管理器的共享路径。
+    ln -sT "$_cli" "$_p/magpie" 2>/dev/null && return 0
   done
   return 0  # /system/bin/magpie 仍可用，不因兼容链接失败而拒绝启动
 }
@@ -576,7 +581,27 @@ start_allowed() {
   fi
 }
 
+# pending（退出码 5）只表示本次派生的同一进程仍存活，不是 serve/端口已就绪。
+# $! 可能是 setsid 的中间进程；它已退出、PID 被复用、/proc 不可读或呈僵尸时，
+# 都不能拿另一个未知进程凑成 pending。实例只留在本次控制器内存，不写状态文件。
+launch_request_alive() (
+  case "${1:-}" in ''|0|1|0*|*[!0-9]*) return 1 ;; esac
+  case "${2:-}" in ''|*[!0-9]*) return 1 ;; esac
+  command -v magpie_pid_starttime >/dev/null 2>&1 || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  [ "$2" = "$(magpie_pid_starttime "$1")" ]
+)
+
+# sync_status/后置探测也可能耗时；不能把刚退出的启动进程继续交付为 pending。
+post_start_result() {
+  [ "$1" -eq 5 ] || return "$1"
+  if launch_request_alive "${_launch_pid:-}" "${_launch_start:-}"; then return 5; fi
+  log Error "启动请求的进程已退出或无法核验，启动失败，详见 $LOG"
+  return 1
+}
+
 start() {
+  _launch_pid=""; _launch_start=""
   start_allowed || return 1
   [ -z "${MAGPIE_CONF_ERROR:-}" ] || log Warn "$MAGPIE_CONF_ERROR"
   if [ "${1:-manual}" = auto ]; then
@@ -664,7 +689,12 @@ start() {
   if command -v setsid >/dev/null 2>&1; then _new_session="setsid"; fi
   # shellcheck disable=SC2086  # $_new_session 要么空、要么是两个词，故意分词
   ( exec 9>&-; cd "$magpie_path/data" && exec $_new_session "$BIN" serve --web="$WEB_HOST" ) >>"$LOG" 2>&1 &
-  # 等进程就绪，最多 6 秒
+  _launch_pid=$!
+  _launch_start=""
+  if command -v magpie_pid_starttime >/dev/null 2>&1; then
+    _launch_start=$(magpie_pid_starttime "$_launch_pid") || _launch_start=""
+  fi
+  # 等已核验的 serve，最多 6 秒；超时只有本次启动进程仍可核验存活才返回 5。
   _i=0
   while [ "$_i" -lt 12 ] && ! running >/dev/null; do
     sleep 0.5
@@ -685,7 +715,16 @@ start() {
       log Info "      局域网 $(cat "$RUN/lan.url" 2>/dev/null)"
     fi
   else
+    _launch_probe_rc=$?
     rm -f "$PIDFILE" 2>/dev/null
+    if [ "$_launch_probe_rc" -ne 1 ]; then
+      log Warn "无法确认服务状态，启动结果未知"
+      return 4
+    fi
+    if launch_request_alive "$_launch_pid" "$_launch_start"; then
+      log Info "启动请求已提交，进程仍存活，仍在确认（退出码 5）；详见 $LOG"
+      return 5
+    fi
     if tail -c +"$((_log_off + 1))" "$LOG" 2>/dev/null | grep -q "address already in use"; then
       log Error "启动失败: 端口被占用, 可能上次进程还没退出。详见 $LOG"
     else
@@ -798,10 +837,11 @@ case "$1" in
     acquire_service_lock || exit 1
     start auto; _rc=$?
     if [ "$_rc" -ne 2 ]; then sync_status; fi
-    exit "$_rc" ;;
+    post_start_result "$_rc"; exit "$?" ;;
   start)
     acquire_service_lock || exit 1
-    start; _rc=$?; sync_status; exit "$_rc" ;;
+    start; _rc=$?; sync_status
+    post_start_result "$_rc"; exit "$?" ;;
   stop)
     begin_stop_request || exit 1
     # 能在启停锁外发布，不允许一次更新比它早的 start 擦掉这个请求。
@@ -824,7 +864,8 @@ case "$1" in
     stop; _rc=$?
     end_stop_request || _rc=1
     if [ "$_rc" -eq 0 ]; then start; _rc=$?; fi
-    sync_status; exit "$_rc" ;;
+    sync_status
+    post_start_result "$_rc"; exit "$?" ;;
   status|tile-status)
     probe_service_state || { echo unknown; exit 4; }
     if [ "$_probe_state" = running ]; then printf 'running (PID %s)\n' "$_probe_pid"
@@ -877,9 +918,11 @@ case "$1" in
     sync_status
     # start 的退出码不是服务状态：进程可能已退出，或启动被较新的 stop 取消。
     probe_service_state || { echo unknown; exit 4; }
+    post_start_result "$_rc"; _rc=$?
     case "$_rc:$_probe_state" in
       2:stopped) echo stopped ;;
       0:running) echo running ;;
+      5:*) echo pending ;;
       *) echo failed; [ "$_rc" -ne 0 ] || _rc=1 ;;
     esac
     exit "$_rc"
