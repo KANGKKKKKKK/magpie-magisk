@@ -49,6 +49,27 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 
 文件大小和 SHA-256 必须与清单一致；还会实际运行候选的 `--version`，退出成功且版本相符才原子替换。预检失败不动旧本体，可能留下 `bin/magpie.rejected`。正式路径复检或写 `install-info.txt` 失败会尝试恢复替换前的文件和记录。反复校验不符就停下核对来源，不要跳过校验。摘要和版本来自同一 HTTPS 清单，**不是独立的上游 GPG 签名验证**。
 
+## KernelSU 热更新
+
+从已启用的 v1.4.7 正式版升级，或再次安装使用同一新版看门狗入口的模块时，支持 [Hot install](https://kernelsu.org/guide/module.html#hot-install) 的 KernelSU 可以在本次开机内接管巡检。安装器只在系统已完成启动、旧入口可识别、持久配置和运行目录正常、新脚本与 ZIP 一致且分区覆盖不变时请求接管。请等启停操作完成后再更新，避免在状态刷新进行中同时更新。
+
+- **网关在运行时**，检查唯一的 `serve` 实例、API 与 Web 两个监听的归属，以及 `--web` 参数与配置是否一致。接管保留 PID 和启动时间。正常运行时，上一次开机遗留的有效停服记录不会阻止接管。运行日志超过 5 MiB 时，巡检先复制到 `.1`，再原地清空，网关继续写 `magpie.log`。复制与清空之间的少量并发写入可能丢失。
+- **已手动停止时**，仅接受与本次开机 ID 完全一致的 `run/.user_stopped`，并保留它。标记缺失或无法核验时走重启更新。新入口异步检查进程并补写缺失的 `webroot/status.json`，无须等五轮。标记只代表停止意图，进程若仍在运行，快照会反映实际状态。
+- **仍需重启手机时**，包括首装、Magisk、APatch、不支持该接口的 KernelSU、旧模块禁用或待更新、旧入口未识别、启动条件不明、CLI 包装器或生成的 DNS 文件有变化，以及依赖开机阶段或重新挂载的改动。热安装保留旧挂载。安装器会比对新旧模块和 init 可见的 `/system/bin/magpie`、`/system/etc/resolv.conf`。文件缺失、不可读或内容不同都会跳过热安装。请确认已启用支持分区挂载的元模块。后续若改了 DNS，重启服务后仍见旧值，请重启手机。
+
+KernelSU 默认安装器在更新时会清除旧模块的 `disable` 和 `remove` 标记。即使跳过热安装，如果还想保持禁用或移除，请在重启前再次确认管理器中的选择。
+
+**如何确认接管。** 在更新前后各运行一次以下命令。进程运行时，两次输出的 PID 和内核启动时刻（时钟滴答数）应一致。手动停服时应两次都显示 `stopped`，新快照应为 `running=false`。这种情况下 `doctor.sh` 对已安装但没有运行的服务报错是预期行为。
+
+```sh
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
+su -c '. /data/adb/modules/magpie/scripts/lib.sh && p=$(magpie_listener_pid) && magpie_pid_starttime "$p"'
+```
+
+第二条仅在本体使用默认目录且正在运行时使用。指定过其他目录时，请先在同一个 root shell 中加载你的持久配置。再看管理器是否跳过请求，核对版本、面板快照和 `run/watchdog.log`，运行中可用 `su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'` 复核。旧守护可能还在休眠，唤醒发现模块目录变更后会退出。连续更新时应只有最新一代继续巡检。
+
+**失败恢复。** KernelSU 换目录后最多等待入口脚本 30 秒。此时脚本失败、缺失或超时都不会自动还原旧目录，管理器仍可能显示安装成功。若快照缺失或守护没有接管，先用 `sh -n /data/adb/magpie/scripts/magpie.config` 检查配置，核对 `run`、日志、锁文件和模块包完整性。按需修复路径或重新安装已校验的完整包，再重启手机恢复巡检。不要删除锁、手动再运行 `service.sh` 或用重启网关代替重启手机。正常重启会结束本次开机的手动停止状态。
+
 ## 在更新或移除模块前保留数据
 
 | 默认位置 | 这里放什么 |
@@ -94,7 +115,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/magpie.service start'
 | `MAGPIE_ICON` | `1` | 管理器里状态图标显示为方框时，用 `0` 改为文字。 |
 | `MAGPIE_WATCH_INTERVAL` | `30` 秒 | 看门狗巡检间隔，建议填正整数秒。连续启动失败会退避，最长 10 分钟。 |
 
-改监听或 DNS 后运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service restart'`。**巡检间隔例外**：看门狗在开机的 `service.sh` 启动时读一次；重启网关不会重读它。修改后重启手机，不要手动再开一个看门狗。
+改监听或 DNS 后运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service restart'`。**巡检间隔例外**：看门狗在开机或热更新接管时读取一次；重启网关不会重读它。修改后重启手机，不要手动再开一个看门狗。
 
 安装器也接受临时覆盖：把赋值放在 `sh …/install.sh plan` 前，先核对方案。
 
@@ -162,7 +183,7 @@ su -c 'tail -n 40 /data/adb/magpie/run/watchdog.log'
 - **手机正常，另一台设备连不上：** `[2/10]` 看端口归属，`[7/10]` 比对 API 和面板的实际监听。`unknown` 不等于已收回回环，非回环也不证明远端可达。核对手机当前 IP、端口、热点隔离和防火墙；不要把 `0.0.0.0` 或另一台设备自己的回环填成目标。
 - **面板打不开：** `[4/10]` 核验回环监听和能否交给浏览器，只检查密码文件是否存在，不读取或发送密码，也不打开浏览器。优先用 `panel-url`；无法确认监听属于 Magpie（例如受 SELinux 限制）时，不要在那个页面登录。
 - **有 HTTP 响应却不能对话：** 401 核对网关 key 是否启用且完整；404 看实际请求路径；模型错误核对目录 ID 和 key 的权限。有目录却无回复，再查供应商登录、额度、模型能力和本体的请求日志。
-- **原生通道报 `[::1]:53` 连接被拒：** 先看 `[8/10]` 从实际 `/etc/resolv.conf` 读出的名字服务器；若不符合预期，再手动与持久目录中的 `run/resolv.conf` 对照。模块用 `system/etc/resolv.conf` 提供 DNS，不启动本地 53 端口服务。安装或更新模块后要重启手机挂载覆盖；之后修改 DNS，重启服务仍见旧值时再重启手机。
+- **原生通道报 `[::1]:53` 连接被拒：** 先看 `[8/10]` 从实际 `/etc/resolv.conf` 读出的名字服务器；若不符合预期，再手动与持久目录中的 `run/resolv.conf` 对照。模块用 `system/etc/resolv.conf` 提供 DNS，不启动本地 53 端口服务。首装或覆盖文件变化后要重启手机重新挂载；之后修改 DNS，重启服务仍见旧值时再重启手机。
 - **HTTPS 证书出错：** `[6/10]` 看 `data/certs/ca-bundle.crt`。服务启动或调用 CLI 时会检查 Android 系统及 Conscrypt APEX 证书目录的指纹，缺包或指纹改变就重建。重建失败会保留旧包；检查系统证书、设备时间和日志，不要关闭 TLS 校验。
 
 模块目录里的 `webroot/status.json` 是不含凭据的状态快照，`webroot/lastlog.txt` 是尽力脱敏的日志尾，两者权限均为 `0600`。快照 `running` 为 `true`（运行）、`false`（停止）或 `null`（无法核验）；WebUI 仍兼容旧布尔快照，遇到未知会清空旧 PID 和地址，doctor 也会报状态未知，不把读取失败当成已停止。默认约每 2.5 分钟生成新快照；超过 5 分钟、时间未知或读取失败都不能当成实时状态。调长巡检间隔也可能让快照过期，并不代表服务已停。反馈前再检查并遮盖密钥、面板密码、带 `?k=` 的链接及私有地址。

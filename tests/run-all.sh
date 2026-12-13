@@ -1,6 +1,6 @@
 #!/bin/sh
 # CI 与 Release 共用的宿主测试；不碰真实 Android 或服务。
-# 需要 python3（回环夹具）、JDK、shellcheck、Node.js 18+（内置 test，无 npm 包）。
+# 需要 python3（回环夹具）、cc、unzip、flock、JDK、shellcheck、Node.js 18+（内置 test，无 npm 包）。
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
@@ -51,6 +51,7 @@ python3 tests/test-counts.py
 python3 tests/test-boot-policy.py
 python3 tests/test-tile-install.py
 python3 tests/test-runtime-boundaries.py
+python3 tests/test-ksu-hot-install.py
 
 echo
 echo "== 5 WebUI 状态与导航（Node.js 18+，无需 npm 依赖）"

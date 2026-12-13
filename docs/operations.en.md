@@ -49,6 +49,27 @@ su -c 'sh /data/adb/modules/magpie/scripts/install.sh plan'
 
 The file must match the manifest's byte count and SHA-256. The installer also runs the candidate's `--version`: it must succeed and match the declared version before an atomic replacement. A failed preflight leaves the previous binary in place and may leave `bin/magpie.rejected` for inspection. If the final path check or the write to `install-info.txt` fails, the installer attempts to restore the previous binary and record. If verification keeps failing, stop and check the source. The digest and version come from the same HTTPS manifest; **this is not independent upstream GPG signature verification**.
 
+## KernelSU hot install
+
+When upgrading from the enabled official v1.4.7 module or reinstalling with the same new watchdog entry, KernelSU can take over monitoring during this boot if it supports [hot install](https://kernelsu.org/guide/module.html#hot-install). Wait for service operations and status refreshes to finish. The installer checks boot completion, the old entry, persistent configuration, runtime paths, staged scripts against the ZIP and unchanged partition overlays.
+
+- **Running gateway.** The installer verifies a single `serve` instance, ownership of both API and Web listeners, and the configured `--web` argument. The handover keeps its PID and start time. A valid stop record from a previous boot does not block a running gateway from being handed over. Above 5 MiB, a watchdog poll copies the log to `.1` and truncates the original in place so the gateway keeps appending to `magpie.log`. Writes during the copy and truncate window can be lost.
+- **Manual stop.** The update requires and preserves a `run/.user_stopped` record that matches the current boot ID exactly. Missing or unverifiable records require a reboot. The startup task samples the actual process and fills in a missing `webroot/status.json` asynchronously without waiting five polls. If the process is still running despite a stop request, the snapshot shows it.
+- **Reboot required.** Reboot for first installs, Magisk, APatch, unsupported KernelSU versions, a disabled or pending module, an unrecognized old entry, uncertain startup conditions, changes to the CLI wrapper or generated DNS file, and changes requiring boot stages or new mounts. Hot install retains earlier mounts. The installer compares both module trees with `/system/bin/magpie` and `/system/etc/resolv.conf` as seen by init. Missing, unreadable or different files prevent a hot install. Make sure a metamodule that mounts partition files is enabled. If a later DNS edit still shows the old servers after a service restart, reboot the phone.
+
+KernelSU's default installer clears the old `disable` and `remove` flags even when hot install is skipped. If you want to keep the module disabled or marked for removal, check your choice again in the manager before rebooting.
+
+**Verify the handover.** Run these commands before and after the update. For a running gateway, the PID and kernel start time in clock ticks should match. After a manual stop, expect `stopped` both times and `running=false` in the new snapshot. In this case `doctor.sh` reports the installed but inactive service as an error by design.
+
+```sh
+su -c 'sh /data/adb/modules/magpie/scripts/magpie.service status'
+su -c '. /data/adb/modules/magpie/scripts/lib.sh && p=$(magpie_listener_pid) && magpie_pid_starttime "$p"'
+```
+
+Use the second command only for a running gateway in the default directory. For a custom path, load your persistent configuration first in the same root shell. Check whether the manager skipped the request. Confirm the version, panel snapshot and `run/watchdog.log`. For a running gateway, also run `su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'`. A sleeping old watchdog exits when it wakes and finds a different module directory. Only the latest generation should continue polling across successive updates.
+
+**Recovery.** After replacing the directory, KernelSU waits up to 30 seconds for the hook. A missing, failed or timed-out hook leaves the new directory in place and the manager may still report success. If the snapshot or monitoring is missing, check `sh -n /data/adb/magpie/scripts/magpie.config`, the `run` directory, logs, lock files and package integrity. Repair the paths or reinstall a verified complete package as needed, then reboot the phone to restore monitoring. Leave the locks in place and avoid launching `service.sh` manually. Restarting the gateway alone cannot restore an exited watchdog. A normal reboot ends a manual stop for this boot.
+
 ## Keep your data when updating or removing the module
 
 | Default location | What belongs here |
@@ -94,7 +115,7 @@ The config is sourced by a root shell. Keep it at `0600` and use only trusted co
 | `MAGPIE_ICON` | `1` | Set to `0` for text if the manager displays boxes instead of status icons. |
 | `MAGPIE_WATCH_INTERVAL` | `30` seconds | Watchdog polling interval; use a positive number of whole seconds. Repeated startup failures trigger backoff up to 10 minutes. |
 
-For listener or DNS changes, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service restart'`. **The polling interval is different:** the watchdog reads it once when `service.sh` starts at boot. Restarting the gateway doesn't reload it. Reboot the phone after changing it; don't launch a second watchdog by hand.
+For listener or DNS changes, run `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service restart'`. **The polling interval is different:** the watchdog reads it at boot or during a hot handover. Restarting the gateway doesn't reload it. Reboot the phone after changing it; don't launch a second watchdog by hand.
 
 For a one-off installer override, put the assignments before `sh …/install.sh plan` and review the result:
 
@@ -162,7 +183,7 @@ su -c 'tail -n 40 /data/adb/magpie/run/watchdog.log'
 - **The phone works but a second device can't connect:** `[2/10]` checks socket ownership; `[7/10]` compares the actual API and panel listeners with their settings. `unknown` doesn't mean local-only, and a non-loopback listener doesn't prove the phone is reachable. Check its current IP, ports, network isolation and firewall. Don't use `0.0.0.0` or the other device's own loopback as the destination.
 - **The panel won't open:** `[4/10]` verifies the loopback listener and checks whether a browser can handle the URL without opening it. It checks for the password file without reading or sending the password. Use `panel-url`; if ownership can't be confirmed (for example, due to SELinux restrictions), don't sign in on an unverified page.
 - **The API answers but chat fails:** For 401 check that the gateway key is enabled and complete. For 404 inspect the final request path. For a model error, check the catalog ID and key permissions. If the list works but chat fails, check provider sign-in, quota, model capabilities and the gateway's request log.
-- **A native channel reports a refusal on `[::1]:53`:** Read the nameservers that `[8/10]` finds in the active `/etc/resolv.conf`. If they differ from your settings, compare that file yourself with `run/resolv.conf` in the data directory. The module supplies `system/etc/resolv.conf`; it doesn't start a server on port 53. Reboot after installing or updating the module to mount the overlay. For later DNS changes, reboot if a service restart still leaves the old nameservers in use.
+- **A native channel reports a refusal on `[::1]:53`:** Read the nameservers that `[8/10]` finds in the active `/etc/resolv.conf`. If they differ from your settings, compare that file yourself with `run/resolv.conf` in the data directory. The module supplies `system/etc/resolv.conf`; it doesn't start a server on port 53. Reboot after the first install or an overlay change to mount the new files. For later DNS changes, reboot if a service restart still leaves the old nameservers in use.
 - **HTTPS certificate errors:** At `[6/10]`, inspect `data/certs/ca-bundle.crt`. Service startup and CLI invocations check a fingerprint of the Android system and Conscrypt APEX CA directories. A missing bundle or changed fingerprint triggers a rebuild; a failed rebuild keeps the old bundle. Check the system trust store, device clock and logs rather than disabling TLS verification.
 
 In the module directory, `webroot/status.json` is a credential-free snapshot and `webroot/lastlog.txt` a best-effort redacted log tail, both mode `0600`. The snapshot's `running` field is `true` (running), `false` (stopped) or `null` (unverifiable). WebUI still accepts old boolean snapshots and clears old PID and address displays for unknown state; doctor also reports unknown rather than treating a failed read as stopped. A new snapshot is normally written about every 2½ minutes at the default interval. A sample older than five minutes, an unknown timestamp or a failed read isn't current status. A longer watchdog interval can make a healthy service's snapshot appear stale. Review logs and screenshots before sharing: remove keys, panel passwords, URLs containing `?k=`, and private addresses.

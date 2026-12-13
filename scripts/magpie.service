@@ -832,6 +832,43 @@ verified_panel_url() {
 }
 
 case "$1" in
+  # 给安装器的只读探测。必须能复用现有实例或确认本次开机手动停服。
+  # 不走 start，也不扫描清理停止请求。已有的启停锁被占用时保留重启路径。
+  hot-check)
+    [ "${2:-}" = "$magpie_path" ] && [ -z "${MAGPIE_CONF_ERROR:-}" ] && start_allowed &&
+      magpie_boot_paths_safe "$magpie_path" && [ -d "$RUN" ] && [ -w "$RUN" ] &&
+      magpie_path_unlinked "$BIN" && magpie_bin_usable "$BIN" &&
+      magpie_path_unlinked "$WEB_KEY_FILE" && [ -d "$magpie_path/data" ] &&
+      magpie_pick_flock && magpie_single_regular_file "$SERVICE_LOCK" || exit 1
+    for _file in "$PIDFILE" "$USER_STOPPED" "$INTENT_LOCK" "$WEB_KEY_FILE"; do
+      [ ! -L "$_file" ] && { [ ! -e "$_file" ] || magpie_single_regular_file "$_file"; } || exit 1
+    done
+    exec 9<"$SERVICE_LOCK"
+    magpie_flock -n 9 && probe_service_state || exit 1
+    # 停服时必须证明停止请求来自本次开机。运行中允许留有上次开机的有效记录，
+    # 与普通自启忽略已过期标记的行为一致。两种情况都不修改标记。
+    if [ "$_probe_state" = stopped ] || [ -e "$USER_STOPPED" ]; then
+      _boot=$(magpie_boot_id) || exit 1
+      IFS= read -r _record < "$USER_STOPPED" || exit 1
+      _record_id=${_record#boot=}
+      magpie_valid_boot_id "$_record_id" || exit 1
+      printf 'boot=%s\n' "$_record_id" | cmp -s "$USER_STOPPED" - || exit 1
+      [ "$_probe_state" = running ] || [ "$_record_id" = "$_boot" ] || exit 1
+    fi
+    if [ "$_probe_state" = running ]; then
+      # 两个端口都归同一实例仍可能配反，另核对面板启动参数。
+      [ "$(magpie_listener_pid)" = "$_probe_pid" ] || exit 1
+      _instance=$(magpie_serve_instance "$_probe_pid" "$BIN") || exit 1
+      magpie_process_web_binding "$_probe_pid" "$WEB_HOST" || exit 1
+      for _port in "$API_PORT" "$WEB_PORT"; do
+        case "$(magpie_port_observation "$_probe_pid" "$_port")" in
+          'local '*|nonlocal) ;;
+          *) exit 1 ;;
+        esac
+      done
+      [ "$(magpie_serve_instance "$_probe_pid" "$BIN")" = "$_instance" ] || exit 1
+    fi
+    echo ready ;;
   # 退出码要带出 start 的结果，否则失败也返回 0
   auto-start)
     acquire_service_lock || exit 1
