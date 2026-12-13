@@ -211,4 +211,4 @@ The Android module uses the [MIT license](LICENSE). The [Magpie gateway](https:/
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=KANGKKKKKKK/magpie-magisk&type=Date)](https://star-history.com/#KANGKKKKKKK/magpie-magisk&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=Ru1n9527/magpie-magisk&type=Date)](https://star-history.com/#Ru1n9527/magpie-magisk&Date)
