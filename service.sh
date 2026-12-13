@@ -2,6 +2,7 @@
 # Magpie for Android - 开机自启 + 看门狗
 
 MODDIR=$(CDPATH='' cd -P "$(dirname "$0")" && pwd -P) || exit 1
+# MAGPIE_WATCHDOG_HANDOFF=directory-v1
 # 持有此安装目录的引用；卸载后同路径重装，旧任务不能接管新的模块。
 cd -P "$MODDIR" || exit 1
 BOOT_DIR_ID=$(stat -c '%d:%i' .) || exit 1
@@ -34,19 +35,18 @@ case "$(magpie_norm_path "$MP")" in
     echo "! magpie_path 不是独立的数据目录，已跳过开机自动操作：$MP" >&2; exit 1 ;;
 esac
 
-# 普通旧布局仍按原路径运行，不以安装白名单代替配置。日志重定向和轮转也不能
-# 跟随链接；清理工具可能在开机等待或两轮巡检之间换掉 run，使用前再查。
-boot_log_paths_safe() {
-  magpie_path_unlinked "$MP/run" || return 1
-  [ ! -e "$MP/run" ] || [ -d "$MP/run" ] || return 1
-  for _log in "$MP/run/watchdog.log" "$MP/run/watchdog.log.1" "$MP/run/magpie.log" "$MP/run/magpie.log.1"; do
-    [ ! -L "$_log" ] || return 1
-    [ ! -e "$_log" ] || magpie_single_regular_file "$_log" || return 1
-  done
-}
-# 修的只是已存在的可信组件；首次创建的 run 由 umask 077 保护。
+# ksud 可连续换代。目录 inode 自身就是本代的锁，旧代即使在退避也不挡新代。
+# 只有巡检任务持有 FD 7，首次启动任务和派生的网关都不能继承它。
+if [ "${KSU:-}" = true ]; then
+  exec 7<.
+  if ! magpie_pick_flock || ! magpie_flock -n 7; then
+    echo '! 本代守护已运行或目录锁不可用，请检查状态和日志，异常时修复后重启设备' >&2
+    exit 1
+  fi
+fi
+# 旧布局仍按原路径运行。开机等待或两轮巡检之间 run 可能被替换，使用前再查。
 magpie_harden_perms "$MP"
-boot_log_paths_safe || { echo "! run 或日志不是无链接的普通路径，已跳过开机自动操作：$MP/run" >&2; exit 1; }
+magpie_boot_paths_safe "$MP" || { echo "! run 或日志不是无链接的普通路径，请修复路径后重启设备：$MP/run" >&2; exit 1; }
 
 # 首次开机时必须先建 run，否则重定向失败、命令根本不会执行。
 mkdir -p "$MP/run" 2>/dev/null
@@ -190,17 +190,24 @@ seed_user_config() {
 }
 
 # 开机后拉起服务，不阻塞启动流程
+# KernelSU 热更新也从这里接管。后台任务不能持有安装器的输出管道。
+exec </dev/null >/dev/null 2>&1
 (
   wait_boot_completed
   # 等待期间模块可能被禁用（开机那几分钟足够点一下）
   boot_module_active || exit 0
-  boot_log_paths_safe || { echo "! run 或日志已变更，取消开机自动操作：$MP/run" >&2; exit 1; }
+  magpie_boot_paths_safe "$MP" || { echo "! run 或日志已变更，取消开机自动操作：$MP/run" >&2; exit 1; }
   seed_user_config
   install_pending_tile_app >>"$WATCH_LOG" 2>&1 &
-  rotate_log "$MP/run/magpie.log"
-  # 启动日志留在看门狗日志里，否则开机时 stdout 直接丢弃
+  # 仅控制器在锁内确认确需新启动后才可移动 magpie.log。存活实例由巡检原地截断。
+  boot_module_active || exit 0
   sh "$MODDIR/scripts/magpie.service" auto-start >>"$WATCH_LOG" 2>&1
-) &
+  # 手动停止或并发停止会跳过控制器的状态同步。换代后的空目录立即补一次实测快照。
+  if boot_module_active && [ ! -s "$MODDIR/webroot/status.json" ]; then
+    sh "$MODDIR/scripts/status.sh" --webonly >>"$WATCH_LOG" 2>&1 ||
+      echo '! 状态快照写入失败，请检查 webroot 和用户配置' >>"$WATCH_LOG"
+  fi
+) 7>&- &
 
 # 巡检间隔。改这里就够，下面的退避也从它起算。
 # 30 秒是权衡：更短能更快把挂掉的服务拉回来，但每轮都要读 /proc、比对局域网地址；
@@ -246,7 +253,7 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
 
     boot_module_active || exit 0
     # 补回消失的目录，但不跟随被替换的目录/日志链接写入、轮转或启动。
-    boot_log_paths_safe || { echo "! run 或日志已变更，守护退出：$MP/run" >&2; exit 1; }
+    magpie_boot_paths_safe "$MP" || { echo "! run 或日志已变更，守护退出：$MP/run" >&2; exit 1; }
     [ -d "$MP/run" ] || mkdir -p "$MP/run" 2>/dev/null
 
     # 本体不在或不可执行：跳过这一轮，别每轮都撞墙刷日志
@@ -284,7 +291,8 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
       _fail=0; _recovering=0
       _healthy_id=""; _healthy_since=0
     elif [ "$_probe_rc" -eq 1 ]; then
-      sh "$MODDIR/scripts/magpie.service" auto-start >>"$WATCH_LOG" 2>&1
+      boot_module_active || exit 0
+      sh "$MODDIR/scripts/magpie.service" auto-start 7>&- >>"$WATCH_LOG" 2>&1
       _watch_start_rc=$?
       if [ "$_watch_start_rc" -eq 0 ]; then
         _pid=$(magpie_main_pid 2>/dev/null) || _pid=""
@@ -334,6 +342,7 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
     # 描述会一直停在 B。首轮（_last_lan 未初始化）只记录，不重复刷新启动时已写好的描述。
     if [ -n "$_watch_instance" ]; then
       _cur_lan=$(lan_ip) || _cur_lan=""
+      boot_module_active || exit 0
       if [ "${_lan_seen:-0}" = 1 ] && [ "$_cur_lan" != "$_last_lan" ]; then
         wlog "局域网地址 ${_last_lan:-无} -> ${_cur_lan:-无}"
         sh "$MODDIR/scripts/status.sh" >/dev/null 2>&1
@@ -351,10 +360,12 @@ WATCH_INTERVAL=${MAGPIE_WATCH_INTERVAL:-30}
     # 用 --webonly：不碰模块描述，也就不去调 ksud / 重写 module.prop。
     _tick=$((_tick + 1))
     if [ "$_tick" -ge 5 ]; then
+      boot_module_active || exit 0
       _tick=0
       sh "$MODDIR/scripts/status.sh" --webonly >/dev/null 2>&1
     fi
 
+    boot_module_active || exit 0
     rotate_log "$WATCH_LOG"
     # 服务日志在运行期间也会长：启动前那次轮转管不到长期不重启的情况。
     if command -v magpie_truncate_log >/dev/null 2>&1; then

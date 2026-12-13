@@ -17,7 +17,17 @@
 | `test-lib.sh` | 414 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转失败关闭、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置原子发布与并发不覆盖、描述转义防注入 |
 | `test-tile-check.sh` | 186 | 自查完成标记、主用户磁贴列表、命令失败、安装/服务/绘制/进程/cgroup 未知值与只读取数 |
 
-公共入口另跑 251 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、磁贴活动与设置页回调 17、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态与描述写入 24（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7。另外用 `node --test tests/test-webui.js` 跑 19 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
+公共入口另跑 278 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、磁贴活动与设置页回调 17、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态与描述写入 24（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7、KernelSU 热更新与跨代交接 27。另外用 `node --test tests/test-webui.js` 跑 19 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
+
+### KernelSU 热更新回归
+
+Linux 上需要 `cc`、`unzip`、`flock` 和可执行的临时目录。`python3 -I tests/test-ksu-hot-install.py` 使用当前源码运行两代入口，公共测试无需下载旧包。要复测正式 v1.4.7 到新包的交接，先用 `verify-release-zip.sh` 核验新包及磁贴签名，再运行以下命令。
+
+```sh
+python3 -I tests/test-ksu-hot-install.py --packages /path/to/magpie-v1.4.7.zip /path/to/magpie-v1.4.8.zip
+```
+
+夹具固定旧包 SHA-256，新包按当前源码和权限重新核对并输出实际哈希。它在临时目录重定位路径，保留 v1.4.7 原始入口，用不联网的 ELF 代替网关。真实安装判断、控制器和看门狗配合两次目录改名，验证 PID 与启动时间、日志 inode 和续写、手动停服、首轮巡检前补快照、管道 EOF、重复入口、连续换代及巡检中换代。中间代在采样后暂停，等下一代发布停服快照后再恢复，检查旧结果不会覆盖新快照。另测面板参数和 API 端口互换、无效开机记录、运行中的过期记录、管理脚本或状态页缺失、模拟 init 挂载与目录内容不符、非 KernelSU 环境下的开机入口。异常用例区分换目录前拒绝请求和换目录后启动失败。开机状态、时钟等待、进程枚举、端口观察、init 可见文件和外部操作使用替身。真实 `ksud`、挂载、管理器输出和设备重启仍需单独验收。
 
 公共入口使用 Python 绑定随机回环端口后才生成夹具，为各套件单独指定 `TEST_BASE`；按照同一次运行的返回码与 PASS/FAIL/SKIP 输出核对中英文 README 与本页的计数，不再为计数重复跑整套。CHANGELOG 只要求存在当前版本或「未发布」节，不要求罗列测试计数。
 

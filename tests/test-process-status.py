@@ -189,7 +189,8 @@ class ProcessStatusTest(unittest.TestCase):
         before = prop.stat()
         entries = sorted(p.name for p in prop.parent.iterdir())
         hit = self.box.path / 'failure.hit'
-        self.box.env.update(TEST_PROP=str(prop), TEST_PROP_DIR=str(prop.parent),
+        # status.sh publishes relative to the pinned module directory after sampling.
+        self.box.env.update(TEST_PROP='./module.prop', TEST_PROP_DIR='.',
                             TEST_FAILURE_HIT=str(hit))
         self.box.override_command(command, body)
         result = self.box.produce()

@@ -128,7 +128,6 @@ CONTROLLER
     echo '. "$WD/fixture.sh"'
     echo 'BOOT_DIR_ID=$(stat -c "%d:%i" "$MODDIR")'
     sed -n '/^boot_module_active()/,/^}/p' "$SRC"
-    sed -n '/^boot_log_paths_safe()/,/^}/p' "$SRC"
     # 从巡检配置起一直运行到文件尾：保留生产初始化、helper 和 while/sleep。
     # 只去掉外层后台符号，让测试同步结束；不会执行前面的开机首次启动任务。
     awk '/^WATCH_INTERVAL=/ { inside = 1 }

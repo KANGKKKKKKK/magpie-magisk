@@ -83,6 +83,9 @@ fi
 [ -n "$PORT" ] || PORT=0
 [ -n "$WEB_PORT" ] || WEB_PORT=0
 
+# 采样可能跨越一次热更新。写入前再核对原目录，避免旧结果覆盖新一代。
+_STATUS_DIR_ID=$(stat -c '%d:%i' "$MODDIR" 2>/dev/null) || exit 1
+
 # 记录采样时刻，不把 HTTP 读取时刻或慢操作结束时刻冒充采样时刻。
 # 保留旧版 updated 字段；完整时间缺失时输出 0（未知），仍是合法 JSON。
 _st=$(date '+%s %H:%M:%S' 2>/dev/null) || _st='0 '
@@ -278,6 +281,11 @@ write_atomic() {
   return 1
 }
 
+# 固定发布目录。即使在 mktemp 和 mv 之间再次换代，所有相对路径仍指向同一代。
+_status_live=$MODDIR
+CDPATH='' cd -P "$MODDIR" || exit 1
+[ "$(stat -c '%d:%i' . 2>/dev/null)" = "$_STATUS_DIR_ID" ] || exit 1
+MODDIR=.
 _write_rc=0
 cat <<EOF | write_atomic "$MODDIR/webroot/status.json" 600 || _write_rc=1
 {
@@ -322,6 +330,8 @@ fi
 # 以下改的是管理器里那一行与 module.prop。--webonly 时跳过：
 # 管理器描述只在启停、配置变化时才需要动，定期刷新快照时跳过。
 if [ "$WEB_ONLY" != "1" ]; then
+# 管理器描述按模块 ID 写入，不能只靠工作目录隔离。
+[ "$(stat -c '%d:%i' "$_status_live" 2>/dev/null)" = "$_STATUS_DIR_ID" ] || exit 1
 
 # KernelSU / APatch 用 ksud 覆盖描述：argv 不需要 sed 转义，只移除 CR/LF。
 KSU_DESC=$(printf '%s' "$DESC" | tr -d '\r\n')

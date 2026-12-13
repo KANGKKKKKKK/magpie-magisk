@@ -699,6 +699,17 @@ magpie_single_regular_file() {
   [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c %h "$1" 2>/dev/null)" = 1 ]
 }
 
+# 安装器只读预检与开机、巡检共用。冷启动允许 run 尚未创建。
+magpie_boot_paths_safe() (
+  _run=$1/run
+  magpie_path_unlinked "$_run" || exit 1
+  [ ! -e "$_run" ] || [ -d "$_run" ] || exit 1
+  for _name in watchdog.log watchdog.log.1 magpie.log magpie.log.1; do
+    [ ! -L "$_run/$_name" ] || exit 1
+    [ ! -e "$_run/$_name" ] || magpie_single_regular_file "$_run/$_name" || exit 1
+  done
+)
+
 # 这是自动修整旧权限的授权，不是读取旧配置、手动停服或迁移数据的门槛。
 # 历史模块内布局和任意自定义位置都可能仍在使用，不能就地 chmod，也不回退或清理。
 magpie_harden_perms() (
