@@ -11,7 +11,7 @@
 #   · Magisk 的 [执行] 窗口里（纯文本框，不认光标控制符）：只画一次菜单，
 #     之后每按一次音量键追加一行「→ 4  停止」，执行动作后再整屏画一次。
 #   想强制某种方式，可以设 MAGPIE_ACTION_TTY=1 或 MAGPIE_ACTION_NOTTY=1。
-#   选 7 退出时，会顺手把 [执行] 那个文本框关掉，回到模块列表。
+#   选 8 退出时，会顺手把 [执行] 那个文本框关掉，回到模块列表。
 #
 # 也能带参数直接调用（终端 / Tasker / 快捷方式）：
 #   action.sh                     同 menu
@@ -21,6 +21,7 @@
 #   action.sh local               切回仅本机：外部连不上，最安全
 #   action.sh start | stop | restart
 #   action.sh panel               浏览器打开面板
+#   action.sh storage <arg>     存储统计或设置卸载策略
 #
 # 局域网模式只开放 MAGPIE_ADDR（API）；面板 MAGPIE_WEB_ADDR 始终留在回环地址。
 # 服务在跑时要求控制器成功并等待进程恢复；失败不会报告切换成功。
@@ -491,7 +492,7 @@ restore_vol() {
 }
 
 # ---------- 菜单 ----------
-ITEMS=7
+ITEMS=8
 SEL=2
 # 终端（Termux / adb shell）里可以原地重画，Magisk 的文本框里不行：
 # 它只逐行追加文本，不认光标控制符，硬写 ANSI 只会看到一串乱码。
@@ -512,7 +513,8 @@ item_name() {
     4) echo "停止" ;;
     5) echo "启动" ;;
     6) echo "打开面板" ;;
-    7) echo "退出" ;;
+    7) echo "存储管理" ;;
+    8) echo "退出" ;;
   esac
 }
 
@@ -573,6 +575,92 @@ show_sel() {
   printf ' → %s  %s\n' "$SEL" "$(item_name "$SEL")"
 }
 
+# ---------- 存储管理 ----------
+# storage CLI deliberately delegates all path accounting and deletion to lib.sh.
+storage_arg_ok() {
+  case "$1" in
+    report|keep|config|purge|clean-bun|clean-backup|clean-rejected|clean-usage) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+storage_cli() {
+  storage_arg_ok "$2" || {
+    echo "storage 参数无效：仅允许 report keep config purge clean-bun clean-backup clean-rejected clean-usage" >&2
+    return 2
+  }
+  command -v magpie_storage >/dev/null 2>&1 || {
+    echo "存储管理不可用：lib.sh 未提供 magpie_storage" >&2
+    return 127
+  }
+  magpie_storage "$2"
+}
+
+storage_name() {
+  case "$1" in
+    1) echo "查看存储统计" ;;
+    2) echo "全保留（默认）" ;;
+    3) echo "保留配置、插件和记录" ;;
+    4) echo "删除已知 Magpie 数据" ;;
+    5) echo "返回" ;;
+  esac
+}
+storage_row() {
+  [ "$1" = "$STORAGE_SEL" ] && printf ' ▸ %s  %s\n' "$1" "$2" || printf '   %s  %s\n' "$1" "$2"
+}
+storage_draw() {
+  echo
+  echo "───────────  存储管理  ───────────"
+  echo " 默认路径 · 本体含手动安装和备份，指定目录整体删除"
+  echo "────────────────────────────────"
+  _sn=1
+  while [ "$_sn" -le 5 ]; do storage_row "$_sn" "$(storage_name "$_sn")"; _sn=$((_sn + 1)); done
+  echo "────────────────────────────────"
+  echo " 音量下 换一项 · 音量上 执行 · 60 秒没按键返回"
+}
+storage_report() {
+  _summary=$(storage_cli storage report) || { echo '无法读取存储信息'; return 1; }
+  printf '%s\n' "$_summary" | awk -F '[,:}]' '{
+    label=($2=="\"purge\"" ? "删除已知数据" : $2=="\"config\"" ? "保留配置" : "全部保留")
+    printf " 总占用 %.1f MiB · 卸载时%s\n 本体目录 %.1f MiB · 缓存 %.1f MiB · 配置与插件 %.1f MiB\n", $4/1024,label,$6/1024,$8/1024,$10/1024
+  }'
+}
+storage_confirm() {
+  _strategy="$1"; _label="$2"
+  echo "将设置卸载策略为：$_label"
+  echo "更换本体后请重新选择，删除前请先备份。"
+  echo "再次按音量上确认；按音量下取消（10 秒超时取消）"
+  read_key 10
+  case "$KEYLAST" in
+    up)
+      if [ -z "$UI_TTY" ]; then
+        _fg=$(fg_pkg)
+        if [ -n "$_fg" ] && ! is_mgr_pkg "$_fg"; then echo '管理器已离开前台，已取消'; return 1; fi
+      fi
+      if storage_cli storage "$_strategy"; then echo "已保存 · $_label"; else echo '未能保存策略'; fi ;;
+    *) echo "已取消。"; return 1 ;;
+  esac
+}
+storage_menu() {
+  STORAGE_SEL=1
+  while :; do
+    storage_draw
+    read_key 60
+    case "$KEYLAST" in
+      down) STORAGE_SEL=$((STORAGE_SEL + 1)); [ "$STORAGE_SEL" -gt 5 ] && STORAGE_SEL=1 ;;
+      up)
+        case "$STORAGE_SEL" in
+          1) storage_report ;;
+          2) storage_confirm keep '全保留（默认）' ;;
+          3) storage_confirm config '删除标准本体和缓存，保留配置、插件和记录' ;;
+          4) storage_confirm purge '删除标准本体、缓存、配置、密钥、插件、记录及日志' ;;
+          5) return 0 ;;
+        esac
+        ;;
+      timeout) echo "60 秒没按键，返回。"; return 0 ;;
+    esac
+  done
+}
+
 run_item() {
   case "$1" in
     1) set_gateway "$(gateway_other)" ;;
@@ -581,7 +669,8 @@ run_item() {
     4) do_stop ;;
     5) do_start ;;
     6) open_panel ;;
-    7) CLOSE_AFTER=1; return 1 ;;
+    7) storage_menu ;;
+    8) CLOSE_AFTER=1; return 1 ;;
   esac
   return 0
 }
@@ -766,6 +855,11 @@ case "$1" in
     ;;
   panel)
     open_panel
+    exit $?
+    ;;
+  storage)
+    [ "$#" -eq 2 ] || exit 2
+    storage_cli "$1" "$2"
     exit $?
     ;;
   *)

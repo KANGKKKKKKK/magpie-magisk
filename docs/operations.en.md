@@ -2,6 +2,17 @@
 
 [Back to the user guide](../README_EN.md) · [简体中文](operations.md)
 
+## Storage and removal
+
+Open Storage in the module WebUI or use `index.html#storage` where supported. Action menu item 7 shows totals and saves the removal policy. `su -c 'sh /data/adb/modules/magpie/action.sh storage report'` reports KiB. Hard links count once, so item sizes can exceed the space freed.
+
+Keep all is the default. Saving a policy and installing a module update leave files in place. Review the policy after replacing the binary. Cleanup requires the manager to run `uninstall.sh` and a verified stop.
+
+- **Keep settings, plugins and history** removes `bin/magpie` (including manual installs), its `.bak` and `.rejected` siblings, `install-info.txt` and the entire `data/.cache/magpie` tree under `/data/adb/magpie`.
+- **Remove known data** also removes the entire `data/.config/magpie` tree, `scripts/magpie.config`, the `magpie.log` and `watchdog.log` files under `run` and their `.1` archives. Back up first. Files added manually inside these trees are included. Other files, certificates, locks and custom paths remain. Sensitive data may remain elsewhere.
+
+Stop the service through the module before confirming individual cleanup of the Bun install cache, rollback backup, rejected binary or usage history. Dependencies may download again. Removing a backup loses that rollback option. Failed path or process checks and busy locks block cleanup. A filesystem error may leave a partial result.
+
 ## Control the service from a shell or Tasker
 
 Run these commands in a terminal on the phone. In Tasker's **Run Shell** action with **Use Root** enabled, enter just the command inside the `su -c` quotes. Client requests do not need root.

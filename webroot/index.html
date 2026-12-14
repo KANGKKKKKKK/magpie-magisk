@@ -155,6 +155,7 @@
     display: block; position: relative;
     width: 20px; height: 20px;
   }
+  .ni-home::before, .ni-home::after { box-sizing: border-box; }
   .ni-home::before {
     content: ""; position: absolute;
     left: 1px; top: 9px; width: 18px; height: 10px;
@@ -205,6 +206,39 @@
     max-height: 60vh; overflow: auto;
     white-space: pre-wrap; word-break: break-all;
   }
+
+  /* ---------- 存储 ---------- */
+  .ni-storage { border: 2px solid currentColor; border-radius: 5px; height: 17px; margin: 2px 0 1px; }
+  .ni-storage::before, .ni-storage::after {
+    content: ""; position: absolute; top: 6px; left: 0; right: 0; height: 2px; background: currentColor;
+  }
+  .ni-storage::after { top: 10px; left: 3px; width: 3px; }
+  #page-storage { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; --hint: #626974; }
+  @media (prefers-color-scheme: dark) { #page-storage { --hint: #adb4bf; } }
+  #page-storage [hidden] { display: none !important; }
+  #page-storage .card-h, #page-storage .tip { color: var(--hint); font-size: 12px; }
+  #storeRefresh { margin-left: auto; }
+  #storeMessage { padding: 0 13px 13px; color: var(--hint); }
+  #storeMessage:empty { display: none; }
+  #storeTotal { font-size: 28px; font-weight: 650; letter-spacing: -.025em; }
+  .store-summary { padding: 0 13px 15px; }
+  .store-meter { display: flex; background: var(--line); height: 12px; border-radius: 6px; overflow: hidden; margin: 10px 0 14px; }
+  .store-bin { background: var(--accent); }
+  .store-cache { background: #8b5cf6; }
+  .store-config { background: #14b8a6; }
+  .store-other { background: #969eac; }
+  .store-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: 10px 16px; }
+  .store-legend > div, .store-row { display: flex; gap: 7px; align-items: center; }
+  .store-legend > div { font-size: 12px; }
+  .store-legend b, .store-row button { margin-left: auto; }
+  .store-row { min-height: 58px; padding-block: 8px; }
+  .store-row small { display: block; color: var(--hint); font-size: 12px; margin-top: 2px; }
+  #page-storage button.ic { height: 38px; line-height: 36px; }
+  #page-storage button.current { opacity: 1; color: var(--accent) !important; border-color: currentColor; }
+  #storeConfirm { padding: 13px; background: var(--bg); scroll-margin-bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
+  #storeConfirm .f-act { justify-content: flex-end; margin-top: 12px; }
+  #storeApply { width: auto; margin: 0; padding: 10px 14px; }
+  #storeApply.danger { background: #c6342c; }
 
   /* ---------- 底部导航 ---------- */
   .nav {
@@ -308,6 +342,47 @@
     </div>
   </div>
 
+  <!-- ========== 页面 3: 存储 ========== -->
+  <div class="page" id="page-storage">
+    <div class="card">
+      <div class="card-h"><span class="dotmark"></span>默认目录占用<button class="ic txt" id="storeRefresh">刷新</button></div>
+      <div id="storeMessage" role="status"></div>
+      <div class="store-summary" id="storeOverview" hidden>
+        <div id="storeTotal"></div>
+        <div class="store-meter" aria-hidden="true">
+          <span class="store-bin" id="meter-binary"></span><span class="store-cache" id="meter-cache"></span>
+          <span class="store-config" id="meter-config"></span><span class="store-other" id="meter-other"></span>
+        </div>
+        <div class="store-legend">
+          <div><i class="dotmark store-bin"></i>本体目录<b id="size-binary"></b></div>
+          <div><i class="dotmark store-cache"></i>缓存<b id="size-cache"></b></div>
+          <div><i class="dotmark store-config"></i>配置与插件<b id="size-config"></b></div>
+          <div><i class="dotmark store-other"></i>其他<b id="size-other"></b></div>
+        </div>
+      </div>
+    </div>
+    <div id="storeActions" hidden>
+      <div class="card">
+        <div class="card-h"><span class="dotmark b"></span>单项清理</div>
+        <div class="tip">请先停止 Magpie 服务。下列用量已计入总数，实际释放空间可能更少。</div>
+        <div class="f store-row"><div>Bun 安装缓存<small id="size-bun"></small></div><button id="clean-bun" class="ic txt" aria-label="清理 Bun 安装缓存">清理</button></div>
+        <div class="f store-row"><div>本体备份<small id="size-backup"></small></div><button id="clean-backup" class="ic txt" aria-label="清理本体备份">清理</button></div>
+        <div class="f store-row"><div>被拒绝的本体文件<small id="size-rejected"></small></div><button id="clean-rejected" class="ic txt" aria-label="清理被拒绝的本体文件">清理</button></div>
+        <div class="f store-row"><div>用量记录<small id="size-usage"></small></div><button id="clean-usage" class="ic txt" aria-label="清理用量记录">清理</button></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><span class="dotmark store-config"></span>卸载时如何处理数据</div>
+        <div class="tip">仅保存策略，卸载模块时执行。更换本体后请重新选择。仅处理默认路径，指定目录会整目录删除，包含手动放入的文件。</div>
+        <div class="f store-row"><div>全部保留 · 默认<small>保留本体、缓存和全部数据。</small></div><button id="keep" class="ic txt" aria-label="全部保留"></button></div>
+        <div class="f store-row"><div>保留配置、插件和记录<small>删除默认位置的本体、备份和 Magpie 缓存。</small></div><button id="config" class="ic txt" aria-label="保留配置、插件和记录"></button></div>
+        <div class="f store-row"><div>删除已知数据<small>另删 Magpie 配置、密钥、插件、记录和日志。</small></div><button id="purge" class="ic txt" aria-label="删除已知数据"></button></div>
+      </div>
+      <div id="storeConfirm" hidden>
+        <div role="alert" id="storeQuestion"></div>
+        <div class="f-act"><button id="storeCancel" class="ic txt">取消</button><button id="storeApply" class="btn"></button></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- 底部导航 -->
@@ -317,6 +392,9 @@
   </button>
   <button class="nav-i" data-page="page-log">
     <span class="ni ni-log"></span>日志
+  </button>
+  <button class="nav-i" data-page="page-storage">
+    <span class="ni ni-storage"></span>存储
   </button>
 </div>
 
@@ -449,6 +527,11 @@ function poll() {
 }
 function refreshView() {
   stopPoll();
+  cancelStorage();
+  if (page === 'page-storage') {
+    if (visible()) storageCommand('report');
+    return;
+  }
   if (page === 'page-home') unknownStatus('等待读取快照');
   else $('log').textContent = '等待读取日志快照…';
   if (visible()) poll();
@@ -513,7 +596,7 @@ function openP1(auto) {
   }
   window[a.name] = function (code, out) {
     if (attempt !== a) return;
-    if (!visible() || (auto && location.hash === '#status')) { cancelP1(); return; }
+    if (!visible() || (auto && (location.hash === '#status' || location.hash === '#storage'))) { cancelP1(); return; }
     var u = typeof out === 'string' ? out.replace(/\r?\n$/, '') : '';
     var parts = u.split('?k=');
     if (code === 0 && parts.length === 2 && panelAddress(parts[0]) && /^[A-Za-z0-9_-]+$/.test(parts[1])) {
@@ -530,6 +613,120 @@ function openP1(auto) {
 }
 $('btnOpen').addEventListener('click', function () { openP1(false); });
 
+/* ---------- 存储：每次进入或手动刷新读取一次，不轮询目录 ---------- */
+var modes = ['keep', 'config', 'purge'];
+var items = ['bun', 'backup', 'rejected', 'usage'];
+var operations = modes.concat(items.map(function (key) { return 'clean-' + key; }));
+var questions = {
+  keep: '卸载时保留全部数据。',
+  config: '卸载时删除默认位置的本体（含手动安装）、备份和 Magpie 缓存，保留配置、插件和记录。',
+  purge: '卸载时删除默认位置的本体（含手动安装）、备份、Magpie 缓存、配置、密钥、插件、记录和日志。请先备份。',
+  'clean-bun': 'Bun 安装缓存', 'clean-backup': '本体备份',
+  'clean-rejected': '被拒绝的本体文件', 'clean-usage': '用量记录'
+};
+var storageTask = null, report = null, pending = '';
+function sizeLabel(kib) {
+  var units = ['KiB', 'MiB', 'GiB', 'TiB'], i = 0;
+  while (kib >= 1024 && i < units.length - 1) { kib /= 1024; i++; }
+  return +kib.toFixed(1) + ' ' + units[i];
+}
+function parseStorage(out) {
+  if (typeof out !== 'string' || /[\r\n]/.test(out.trim())) return null;
+  var d;
+  try { d = JSON.parse(out); } catch (e) { return null; }
+  if (!d || modes.indexOf(d.mode) < 0 ||
+      !['total', 'binary', 'cache', 'config'].concat(items).every(function (key) {
+        return Number.isSafeInteger(d[key]) && d[key] >= 0;
+      })) return null;
+  d.other = d.total - d.binary - d.cache - d.config;
+  return d.other >= 0 && d.backup + d.rejected <= d.binary && d.usage <= d.config && d.bun <= d.cache ? d : null;
+}
+function showStorage(d) {
+  report = d;
+  $('storeTotal').textContent = sizeLabel(d.total);
+  ['binary', 'cache', 'config', 'other'].forEach(function (key) {
+    $('size-' + key).textContent = sizeLabel(d[key]);
+    $('meter-' + key).style.width = (d.total ? 100 * d[key] / d.total : 0) + '%';
+  });
+  items.forEach(function (key) {
+    $('size-' + key).textContent = sizeLabel(d[key]);
+    $('clean-' + key).disabled = !d[key];
+  });
+  modes.forEach(function (key) {
+    $(key).disabled = d.mode === key;
+    $(key).classList.toggle('current', d.mode === key);
+    $(key).textContent = d.mode === key ? '当前' : '选择';
+  });
+  $('storeMessage').textContent = '';
+  $('storeOverview').hidden = $('storeActions').hidden = false;
+}
+function dismissStorage() {
+  pending = '';
+  $('storeConfirm').hidden = true;
+}
+function cancelStorage() {
+  if (storageTask) {
+    clearTimeout(storageTask.timer);
+    delete window[storageTask.name];
+    storageTask = null;
+  }
+  dismissStorage();
+  report = null;
+  $('storeOverview').hidden = $('storeActions').hidden = true;
+  $('storeRefresh').disabled = false;
+}
+function storageCommand(op) {
+  var read = op === 'report';
+  if (storageTask || !visible() || page !== 'page-storage' ||
+      (!read && (!report || op !== pending || operations.indexOf(op) < 0))) return;
+  cancelStorage();
+  var message = $('storeMessage');
+  if (!hasBridge()) { message.textContent = '当前宿主不支持存储管理，请在支持命令执行的管理器中打开。'; return; }
+  var task = {name: 'magpieStorage_' + Date.now() + '_' + (++serial)};
+  storageTask = task;
+  $('storeRefresh').disabled = true;
+  message.textContent = read ? '正在计算占用…' : '正在处理…';
+  function finish(code, out) {
+    if (storageTask !== task) return;
+    cancelStorage();
+    if (!visible() || page !== 'page-storage') return;
+    if (read) {
+      var data = code === 0 && parseStorage(out);
+      if (data) showStorage(data);
+      else message.textContent = '存储信息读取失败，请刷新重试。';
+    } else if (code === 0) {
+      toast(modes.indexOf(op) >= 0 ? '卸载策略已保存' : '清理完成');
+      storageCommand('report');
+    } else {
+      message.textContent = '操作结果未确认，请刷新核对。清理前请先停止 Magpie 服务。';
+    }
+  }
+  function fail() { finish(null); }
+  window[task.name] = finish;
+  task.timer = setTimeout(fail, 30000);
+  try {
+    var result = ksu.exec('sh /data/adb/modules/magpie/action.sh storage ' + op, '{}', task.name);
+    if (result && typeof result.then === 'function') result.then(null, fail);
+  } catch (e) { fail(); }
+}
+operations.forEach(function (op) {
+  $(op).addEventListener('click', function () {
+    if (!report || this.disabled || !visible() || page !== 'page-storage') return;
+    pending = op;
+    var policy = modes.indexOf(op) >= 0, box = $('storeConfirm');
+    $('storeQuestion').textContent = policy ? questions[op] + '现在仅保存策略，是否继续？' :
+      '确定立即删除' + questions[op] + '（' + sizeLabel(report[op.slice(6)]) + '）？请先停服，删除后无法撤销。';
+    $('storeApply').textContent = policy ? '保存策略' : '立即删除';
+    $('storeApply').classList.toggle('danger', !policy);
+    this.parentNode.after(box);
+    box.hidden = false;
+    box.scrollIntoView({block: 'nearest'});
+  });
+});
+$('storeCancel').addEventListener('click', dismissStorage);
+$('storeApply').addEventListener('click', function () { storageCommand(pending); });
+$('storeRefresh').addEventListener('click', function () { storageCommand('report'); });
+
 var navBtns = document.querySelectorAll('.nav-i');
 for (var j = 0; j < navBtns.length; j++) {
   navBtns[j].addEventListener('click', function () {
@@ -544,6 +741,11 @@ for (var j = 0; j < navBtns.length; j++) {
     window.scrollTo(0, 0);
   });
 }
+function openStorageTab() {
+  for (var i = 0; i < navBtns.length; i++) {
+    if (navBtns[i].getAttribute('data-page') === 'page-storage') { navBtns[i].click(); break; }
+  }
+}
 var wasVisible = null;
 function activation() {
   var on = visible();
@@ -553,6 +755,7 @@ function activation() {
   updateOpenButton();
   if (on && !autoTried) {
     autoTried = true;
+    if (location.hash === '#storage') { openStorageTab(); return; }
     if (location.hash !== '#status') openP1(true);
   }
   refreshView();
@@ -561,6 +764,7 @@ document.addEventListener('visibilitychange', activation);
 window.addEventListener('pagehide', function () { away = true; activation(); });
 window.addEventListener('pageshow', function () { if (away) { away = false; activation(); } });
 window.addEventListener('hashchange', function () {
+  if (location.hash === '#storage') openStorageTab();
   if (location.hash === '#status' && attempt && attempt.auto) cancelP1();
 });
 activation();

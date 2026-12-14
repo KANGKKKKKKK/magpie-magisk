@@ -52,6 +52,7 @@ python3 tests/test-boot-policy.py
 python3 tests/test-tile-install.py
 python3 tests/test-runtime-boundaries.py
 python3 tests/test-ksu-hot-install.py
+python3 tests/test-storage.py
 
 echo
 echo "== 5 WebUI 状态与导航（Node.js 18+，无需 npm 依赖）"
