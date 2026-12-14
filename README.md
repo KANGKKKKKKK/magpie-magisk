@@ -211,4 +211,4 @@ Android 模块采用 [MIT 许可证](LICENSE)。[Magpie 网关](https://usemagpi
 
 ## Star 历史
 
-[![Star History Chart](https://api.star-history.com/svg?repos=KANGKKKKKKK/magpie-magisk&type=Date)](https://star-history.com/#KANGKKKKKKK/magpie-magisk&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=Ru1n9527/magpie-magisk&type=Date)](https://star-history.com/#Ru1n9527/magpie-magisk&Date)
