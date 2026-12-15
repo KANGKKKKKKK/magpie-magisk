@@ -85,12 +85,15 @@ echo "- Magpie 服务已停止"
 
 # 5) PATH 里的 magpie 命令由 EXIT trap（remove_cli_links）清理
 
-# 6) 用户数据默认保留。包括上游本体、配置、供应商、网关 key、用量记录、证书和日志。
-if [ -d "$DATA" ]; then
-  echo "- 卸载脚本未删除用户数据：$DATA（如需清除，请先备份并手动核对路径）"
+# 6) 只在默认持久配置有效且明确选择过策略时处理指定项目。
+if [ "$DATA" = /data/adb/magpie ] && [ -f "$DATA/.uninstall-policy" ]; then
+  if [ "$_CONF" != "$DATA/scripts/magpie.config" ] || ! magpie_storage uninstall; then
+    echo "! 卸载策略未能完整执行，请核对保留的数据。"
+    exit 1
+  fi
+else
+  echo "- 未删除用户数据：$DATA"
 fi
-[ "$DATA" = "/data/adb/magpie" ] || [ ! -d "/data/adb/magpie" ] || \
-  echo "- 卸载脚本未删除旧默认数据：/data/adb/magpie"
 
 # 7) 移除模块生成的快照和日志尾（旧版快照可能包含凭据）
 rm -f "$MODDIR/webroot/status.json" "$MODDIR/webroot/lastlog.txt" 2>/dev/null
@@ -101,5 +104,5 @@ pidof magpie >/dev/null 2>&1 && _left="$_left magpie进程"
 if [ -n "$_left" ]; then
   echo "- 模块已清理，但仍有进程需人工检查:$_left"
 else
-  echo "- 模块卸载脚本清理完成；未删除用户数据"
+  echo "- 模块卸载脚本清理完成"
 fi

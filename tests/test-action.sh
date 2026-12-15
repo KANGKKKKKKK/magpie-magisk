@@ -70,6 +70,12 @@ build() {
 
   cat >> "$B/scripts/lib.sh" <<'MOCK'
 magpie_listener_report() { cat "$magpie_path/listeners"; }
+magpie_storage() {
+  case "$1" in
+    report) printf '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0}\n' ;;
+    keep|config|purge|clean-bun|clean-backup|clean-rejected|clean-usage) printf 'storage=%s\n' "$1" ;;
+  esac
+}
 MOCK
   printf 'api=closed\nweb=closed\n' > "$B/listeners"
   printf '#!/bin/sh\nexit 0\n' > "$B/scripts/status.sh"
@@ -110,6 +116,15 @@ export MAGPIE_MANIFEST_URL="$SRV/manifest.json"
 export MAGPIE_CONFIRM_WINDOW=600
 # 这条用例会调 install.sh plan；CI 在 x86_64 上会被架构闸门挡掉
 export MAGPIE_ALLOW_ANY_ARCH=1
+
+echo "== 0 存储 CLI 严格委托且无额外 stdout"
+build ready stopped
+out=$(run storage report 2>"$B/storage.err"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0}' ] && ok "storage report 单行原样输出" || bad "storage report 输出异常：$rc $out"
+out=$(run storage clean-usage 2>"$B/storage.err"); rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = 'storage=clean-usage' ] && ok "storage 清理项委托" || bad "storage 清理项失败：$rc $out"
+if run storage unknown >"$B/storage.out" 2>"$B/storage.err"; then bad "非法 storage 参数被接受"; else ok "非法 storage 参数拒绝"; fi
+[ ! -s "$B/storage.out" ] && ok "非法参数不污染 stdout" || bad "非法参数污染 stdout"
 
 echo "== 1 本体缺失：应进安装流程，不调用启停"
 build missing stopped

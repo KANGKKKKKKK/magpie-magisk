@@ -171,7 +171,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 ## 日常操作与配置
 
-- **启停服务**：「执行」菜单中，**3** 重启服务，**4** 停止，**5** 启动，**7** 退出菜单。本体文件缺失或损坏时，仍可停止已核验的旧服务；状态未知时不执行一键启停或监听切换。终端或 Tasker 请用[服务控制命令](docs/operations.md#用终端或-tasker-控制服务)。
+- **启停服务**：「执行」菜单中，**3** 重启服务，**4** 停止，**5** 启动，**7** 管理存储，**8** 退出菜单。本体文件缺失或损坏时，仍可停止已核验的旧服务；状态未知时不执行一键启停或监听切换。终端或 Tasker 请用[服务控制命令](docs/operations.md#用终端或-tasker-控制服务)。
 - **控制中心磁贴**：刷入时按音量上选装，按音量下跳过并取消之前的补装请求。15 秒内不按键，原有选择不变。装好后打开磁贴应用，授予 root 权限，再到控制中心添加 **Magpie**。即使隐藏了桌面图标，也能长按磁贴打开设置。[磁贴说明](tile-app/README.md)。
 - **监听地址与 DNS**：修改 `/data/adb/magpie/scripts/magpie.config`，不要改[模块模板](scripts/magpie.config)。`MAGPIE_ADDR` 设置 API 地址，`MAGPIE_WEB_ADDR` 设置面板地址，`MAGPIE_DNS` 设置 DNS 服务器。共享 API 时，把面板明确设为回环地址。配置由 **root shell** 执行，只写入可信内容，权限保持为 `0600`。修改地址或 DNS 后请重启服务。[配置说明](docs/operations.md#修改监听地址与运行参数)。
 - **更新与移除**：root 管理器通过[更新通道](update.json)更新**模块**。支持[热更新的 KernelSU](docs/operations.md#kernelsu-热更新) 可以在检查通过后更换看门狗，保留网关进程或本次开机的手动停止状态。首装、CLI 或 DNS 覆盖变化、看不到挂载或无法确认接管条件时需要重启手机。**网关本体**用 `su -c 'magpie update check'` 检查更新，用 `su -c 'magpie update'` 更新。移除模块通常会保留 `/data/adb/magpie` 中的配置、密钥等数据。旧版若把数据放在 `/data/adb/modules/magpie` 下，务必[先备份并迁移，再更新或移除模块](docs/operations.md#在更新或移除模块前保留数据)。
@@ -201,7 +201,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、C 编译器（`cc`）、unzip、flock、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1303 条断言**，另有 **517 条 JVM 用例**、278 个 Python 用例和 19 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、C 编译器（`cc`）、unzip、flock、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1307 条断言**，另有 **517 条 JVM 用例**、287 个 Python 用例和 25 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 

@@ -879,3 +879,118 @@ magpie_bin_usable() {
   [ -n "$1" ] || return 1
   [ -f "$1" ] && [ -x "$1" ] && is_elf_file "$1"
 }
+
+# Storage is deliberately confined to the default private tree. Never accept a path
+# from WebUI. A policy is single-use and tied to the binary the user reviewed.
+magpie_storage() (
+  umask 077
+  root=/data/adb/magpie
+  [ "${magpie_path:-}" = "$root" ] && [ -d "$root" ] || exit 1
+  magpie_path_unlinked "$root" || exit 1
+  case "$(stat -c '%u:%a' "$root")" in 0:700|0:750|0:755) ;; *) exit 1 ;; esac
+  policy=$root/.uninstall-policy
+  cache=$root/data/.cache/magpie
+  config=$root/data/.config/magpie
+  bun=$cache/bun/install-cache
+  bin=$root/bin/magpie
+  run=$root/run
+  op=$1
+  # Reject nested mounts (including bind mounts), even with the same device ID.
+  awk -v p="$root" '$5==p || index($5,p"/")==1 {bad=1} END {exit (!NR || bad)}' /proc/self/mountinfo || exit 1
+  for path in "$policy" "$bin" "$bin.bak" "$bin.rejected" "$bun" "$config/usage.jsonl" "$run" "$root/scripts/magpie.config"; do
+    magpie_path_unlinked "$path" || exit 1
+  done
+  if [ "$op" != report ]; then
+    [ -f "$root/scripts/magpie.config" ] && sh -n "$root/scripts/magpie.config" 2>/dev/null || exit 1
+    # Serialize policy changes, service starts and installs. Lock files stay put.
+    magpie_pick_flock || exit 1
+    for lock in "$root/.install.flock" "$run/.service.flock"; do
+      magpie_path_unlinked "$lock" || exit 1
+      [ ! -e "$lock" ] || magpie_single_regular_file "$lock" || exit 1
+    done
+    [ -d "$run" ] || exit 1
+    exec 8>>"$root/.install.flock" 9>>"$run/.service.flock"
+    magpie_flock -n 8 && magpie_flock -n 9 || exit 1
+  fi
+  if [ -e "$policy" ]; then
+    magpie_single_regular_file "$policy" && [ "$(stat -c '%u:%a' "$policy")" = 0:600 ] || exit 1
+  fi
+  signature=absent
+  if [ -e "$bin" ]; then
+    magpie_single_regular_file "$bin" || exit 1
+    signature=$(sha256sum "$bin" 2>/dev/null) || exit 1
+    signature=${signature%% *}
+    [ "${#signature}" -eq 64 ] || exit 1
+    case "$signature" in *[!0123456789abcdefABCDEF]*) exit 1 ;; esac
+    signature=$(printf '%s' "$signature" | tr 'ABCDEF' 'abcdef')
+  fi
+  mode=keep
+  if [ -f "$policy" ]; then
+    case "$(cat "$policy")" in
+      "config $signature") mode=config ;;
+      "purge $signature") mode=purge ;;
+    esac
+  fi
+  if [ "$op" = report ]; then
+    # One traversal counts hard links only once. No filenames leave the process.
+    { du -akx "$root" && echo END_OF_DU; } | awk -v r="$root" -v m="$mode" '
+      $0=="END_OF_DU" {ok=1; next}
+      /^[0-9]+[ \t]/ {size=$1; sub(/^[0-9]+[ \t]+/, ""); if(index($0,r)==1 && length($0)<length(r)+48) a[substr($0,length(r)+1)]=size}
+      END {
+        if (!ok || !("" in a)) exit 1
+        c="/data/.cache/magpie"; f="/data/.config/magpie"
+        printf "{\"mode\":\"%s\",\"total\":%.0f,\"binary\":%.0f,\"cache\":%.0f,\"config\":%.0f,\"bun\":%.0f,\"backup\":%.0f,\"usage\":%.0f,\"rejected\":%.0f}\n",m,a[""],a["/bin"],a[c],a[f],a[c"/bun/install-cache"],a["/bin/magpie.bak"],a[f"/usage.jsonl"],a["/bin/magpie.rejected"]
+      }'
+    exit $?
+  fi
+  case "$op" in
+    keep|config|purge)
+      [ ! -e "$MODDIR/.uninstalling" ] || exit 1
+      if [ "$op" = keep ]; then rm -f "$policy"; exit $?; fi
+      tmp=$(mktemp "$root/.policy.XXXXXX") || exit 1
+      trap 'rm -f "$tmp"' EXIT
+      printf '%s %s\n' "$op" "$signature" > "$tmp" && mv -f "$tmp" "$policy" || exit 1
+      exit 0 ;;
+    uninstall)
+      [ -f "$MODDIR/.uninstalling" ] || exit 1
+      [ "$mode" != keep ] || exit 0 ;;
+    clean-bun|clean-backup|clean-rejected|clean-usage) ;;
+    *) exit 1 ;;
+  esac
+  [ ! -e "$root/.install.pending" ] && magpie_single_regular_file "$run/.user_stopped" || exit 1
+  boot=$(magpie_boot_id) || exit 1
+  printf 'boot=%s\n' "$boot" | cmp -s "$run/.user_stopped" - || exit 1
+  for proc in magpie magpie-bun; do
+    found=$(pidof "$proc" 2>&1)
+    [ "$?:$found" = '1:' ] || exit 1
+  done
+  case "$op" in
+    clean-bun) set -- "$bun" ;;
+    clean-backup) set -- "$bin.bak" ;;
+    clean-rejected) set -- "$bin.rejected" ;;
+    clean-usage) set -- "$config/usage.jsonl" ;;
+    uninstall)
+      set -- "$bin" "$bin.bak" "$bin.rejected" "$root/install-info.txt" "$cache"
+      if [ "$mode" = purge ]; then
+        set -- "$@" "$config" "$root/scripts/magpie.config" "$run/magpie.log" "$run/magpie.log.1" "$run/watchdog.log" "$run/watchdog.log.1"
+      fi ;;
+  esac
+  for path do
+    magpie_path_unlinked "$path" || exit 1
+    [ -e "$path" ] || continue
+    case "$path" in
+      "$cache"|"$config"|"$bun") [ -d "$path" ] || exit 1 ;;
+      *) magpie_single_regular_file "$path" || exit 1 ;;
+    esac
+  done
+  for path do
+    case "$path" in
+      "$cache"|"$config"|"$bun") rm -rf "$path" || exit 1 ;;
+      *) rm -f "$path" || exit 1 ;;
+    esac
+  done
+  if [ "$op" = uninstall ]; then
+    rm -f "$policy" || exit 1
+    echo "- 已按卸载策略 $mode 清理指定项目，其他文件保留"
+  fi
+)

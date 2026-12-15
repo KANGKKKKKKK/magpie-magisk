@@ -2,6 +2,17 @@
 
 [返回使用指南](../README.md) · [English](operations.en.md)
 
+## 存储与卸载
+
+在模块 WebUI 点「存储」，支持指定入口的宿主也可打开 `index.html#storage`。用「执行」菜单第 7 项可查看统计和设置卸载策略。只读统计命令是 `su -c 'sh /data/adb/modules/magpie/action.sh storage report'`，单位 KiB。硬链接只计一次，单项大小不等于可释放空间。
+
+默认全部保留。选择其他策略需要确认，保存时不会删除文件。覆盖安装模块不会执行卸载策略。更换本体后请重新核对选择。管理器实际运行 `uninstall.sh` 并确认停服后才尝试清理。
+
+- **保留配置、插件和记录**会删除默认目录 `/data/adb/magpie` 下的 `bin/magpie`（含手动安装）、`.bak` 和 `.rejected` 两个同名前缀文件、`install-info.txt` 和整个 `data/.cache/magpie`。
+- **删除已知数据**还会删除整个 `data/.config/magpie`、`scripts/magpie.config`、`run` 内的 `magpie.log`、`watchdog.log` 和各自的 `.1` 归档。请先备份。上述目录内手动放入的文件也会删除。目录外的其他文件、证书、锁文件及自定义路径保留。此操作不保证清除所有敏感数据。
+
+单项清理需要先通过模块停止服务，再确认删除 Bun 安装缓存、回退备份、被拒绝的文件或用量记录之一。清理缓存后可能重新下载依赖。删除备份会失去该回退版本。路径或进程核验失败、锁被占用时，请保留数据并核对状态。清理中途发生文件系统错误可能只完成一部分。
+
 ## 用终端或 Tasker 控制服务
 
 在手机终端运行以下命令。Tasker 的「运行 Shell」若已勾选「使用 Root」，只填 `su -c` 引号内的命令。客户端发请求不需要 root。

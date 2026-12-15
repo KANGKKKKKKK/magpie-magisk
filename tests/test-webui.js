@@ -30,6 +30,9 @@ class Element extends Events {
   constructor(tag, attrs) {
     super(); this.tag = tag; this.attrs = attrs; this.style = {}; this.textContent = '';
     this.disabled = 'disabled' in attrs; this.classList = new Set((attrs.class || '').split(' '));
+    this.hidden = 'hidden' in attrs;
+    this.parentNode = {after: box => { box.anchor = this; }};
+    this.scrollIntoView = () => {};
     this.classList.remove = this.classList.delete;
     this.classList.toggle = (c, on) => on ? this.classList.add(c) : this.classList.delete(c);
   }
@@ -419,4 +422,89 @@ test('producer emits the legacy clock plus an absolute sample time, mode 0600 an
     assert.equal(produce('127.0.0.1:3430').status, 1); assert.equal(fs.readFileSync(f, 'utf8'), previous);
     assert.deepEqual(fs.readdirSync(path.join(w, 'webroot')).sort(), ['lastlog.txt', 'status.json']);
   } finally { fs.rmSync(w, {recursive: true, force: true}); }
+});
+
+const storePrefix = 'sh /data/adb/modules/magpie/action.sh storage ';
+const report = (extra = {}) => JSON.stringify({mode: 'keep', total: 100, binary: 20, cache: 40,
+  config: 30, bun: 15, backup: 2, usage: 1, rejected: 0, ...extra}) + '\n';
+function storageApp(bridge = true) {
+  const a = app({bridge}); a.page('storage'); return a;
+}
+
+test('storage reads on demand, counts nested items once and handles an empty directory', () => {
+  const a = storageApp(); assert.equal(a.command().cmd, storePrefix + 'report');
+  assert.equal(a.command().opts, '{}'); assert.ok(a.request().aborted);
+  a.ids.storeRefresh.click(); assert.equal(a.commands.length, 1);
+  a.command().cb(0, report()); assert.equal(a.ids.storeOverview.hidden, false);
+  assert.equal(a.text('storeTotal'), '100 KiB'); assert.equal(a.text('size-other'), '10 KiB');
+  for (const [k, pct] of Object.entries({binary: 20, cache: 40, config: 30, other: 10})) {
+    assert.equal(a.ids['meter-' + k].style.width, pct + '%');
+  }
+  assert.ok(a.ids.keep.disabled); assert.ok(a.ids['clean-rejected'].disabled);
+  a.tick(60000); assert.equal(a.commands.length, 1); assert.equal(a.requests.length, 1);
+  a.ids.storeRefresh.click(); a.command().cb(0, report({total: 0, binary: 0, cache: 0, config: 0, bun: 0, usage: 0, backup: 0}));
+  assert.equal(a.text('storeTotal'), '0 KiB'); assert.equal(a.ids['meter-other'].style.width, '0%');
+  a.ids.storeRefresh.click(); a.command().cb(0, report({total: 1572864})); assert.equal(a.text('storeTotal'), '1.5 GiB');
+});
+
+test('each storage action requires inline confirmation, dispatches once and refreshes on success', () => {
+  for (const op of ['keep', 'config', 'purge', 'clean-bun', 'clean-backup', 'clean-rejected', 'clean-usage']) {
+    const a = storageApp(); a.command().cb(0, report({mode: op === 'keep' ? 'config' : 'keep', rejected: 1}));
+    a.ids[op].click(); assert.equal(a.ids.storeConfirm.hidden, false);
+    assert.equal(a.ids.storeConfirm.anchor, a.ids[op]); assert.equal(a.commands.length, 1);
+    assert.match(a.text('storeQuestion'), op.startsWith('clean-') ? /立即删除.*停服/ : /仅保存策略/);
+    a.ids.storeCancel.click(); a.ids.storeApply.click(); assert.equal(a.commands.length, 1);
+    a.ids[op].click(); a.ids.storeApply.click(); a.ids.storeApply.click();
+    const task = a.command(); assert.equal(task.cmd, storePrefix + op); assert.equal(a.commands.length, 2);
+    task.cb(0, fixtureKey); task.cb(0, ''); assert.equal(a.commands.length, 3);
+    assert.equal(a.command().cmd, storePrefix + 'report'); assert.equal(a.win[task.name], undefined);
+    assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
+    a.command().cb(0, report()); assert.equal(a.text('keep'), '当前');
+  }
+});
+
+test('storage rejects malformed sizes, untrusted modes and diagnostics without leaking output', () => {
+  const a = storageApp(); a.command().cb(0, report());
+  for (const out of ['{', 'null', report() + fixtureKey, report({mode: 'purge; ' + fixtureKey}),
+    report({config: -1}), report({usage: 0.5}), report({backup: '2'}), report({total: 10}),
+    report({bun: undefined}), report({total: 2 ** 54}), report({rejected: 20})]) {
+    a.ids.storeRefresh.click(); a.command().cb(0, out); assert.match(a.text('storeMessage'), /读取失败/);
+    assert.ok(a.ids.storeActions.hidden && a.ids.storeOverview.hidden);
+    a.ids.purge.click(); a.ids.storeApply.click(); assert.ok(a.commands.every(c => c.cmd === storePrefix + 'report'));
+    assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
+  }
+  a.ids.storeRefresh.click(); a.command().cb(1, report()); assert.ok(a.ids.storeActions.hidden);
+});
+
+test('storage ignores stale callbacks and cancels confirmation across tabs, visibility and timeout', () => {
+  const a = storageApp(), old = a.command(); a.page('home'); assert.equal(a.win[old.name], undefined);
+  a.page('storage'); old.cb(0, report()); assert.ok(a.ids.storeActions.hidden);
+  a.command().cb(0, report()); a.ids.purge.click(); a.hide(true); a.hide(false);
+  a.command().cb(0, report()); a.ids.storeApply.click(); assert.equal(a.commands.length, 3);
+  a.ids.config.click(); a.ids.storeApply.click(); const save = a.command(); a.tick(30000);
+  assert.match(a.text('storeMessage'), /未确认/); assert.equal(a.win[save.name], undefined);
+  a.ids.storeRefresh.click(); const fresh = a.command(); save.cb(0, ''); assert.equal(a.command(), fresh);
+  fresh.cb(0, report()); a.ids['clean-usage'].click(); a.ids.storeApply.click(); const clean = a.command();
+  a.win.emit('pagehide'); clean.cb(0, ''); assert.equal(a.command(), clean); assert.equal(a.text('toast'), '');
+  a.win.emit('pageshow'); const read = a.command(); a.tick(30000); read.cb(0, report());
+  assert.match(a.text('storeMessage'), /读取失败/); assert.ok(a.ids.storeActions.hidden);
+});
+
+test('storage host exceptions, missing bridge and failed cleanup leave no active actions', async () => {
+  assert.match(storageApp(false).text('storeMessage'), /不支持/);
+  for (const bridge of [() => { throw Error(fixtureKey); }, () => Promise.reject(Error(fixtureKey))]) {
+    const a = storageApp(bridge); await Promise.resolve(); assert.match(a.text('storeMessage'), /读取失败/);
+    assert.equal(a.win[a.command().name], undefined); assert.equal(a.ids.storeRefresh.disabled, false);
+  }
+  const a = storageApp(); a.command().cb(0, report()); a.ids['clean-bun'].click(); a.ids.storeApply.click();
+  a.command().cb(1, fixtureKey); assert.match(a.text('storeMessage'), /停止/); assert.ok(a.ids.storeActions.hidden);
+  assert.equal(a.text('toast'), ''); assert.equal(a.commands.length, 2); assert.deepEqual(a.writes, []);
+});
+
+test('direct storage link skips panel navigation and cancels a pending redirect', () => {
+  const a = app({bridge: true, hash: '#storage'});
+  assert.deepEqual(a.commands.map(c => c.cmd), [storePrefix + 'report']);
+  const b = app({bridge: true, hash: ''}); const first = b.command();
+  b.win.location.hash = '#storage'; b.win.emit('hashchange'); first.cb(0, login);
+  assert.deepEqual(b.opened, []); assert.equal(b.command().cmd, storePrefix + 'report');
 });
