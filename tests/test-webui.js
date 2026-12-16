@@ -97,7 +97,7 @@ function app(options = {}) {
   const context = Object.assign(win, {window: win, document: doc, XMLHttpRequest: Xhr,
     Date: class extends Date { static now() { return now; } },
     setTimeout: later, clearTimeout: clear, scrollTo() {},
-    location: {hash: options.hash ?? '#status', protocol: options.protocol || 'https:',
+    location: {hash: options.hash ?? '', protocol: options.protocol || 'https:',
       replace(s) { if (options.replaceError) throw Error('mock navigation rejection'); opened.push(s); }},
     navigator: {clipboard: options.clipboard}, localStorage: storage, sessionStorage: storage,
     console: {log() { writes.push('console'); }, error() { writes.push('console'); }},
@@ -106,6 +106,14 @@ function app(options = {}) {
     commands.push({cmd, opts, name, cb: win[name]});
     return typeof options.bridge === 'function' ? options.bridge() : undefined;
   }};
+  if (!options.noFrames) {
+    context.requestAnimationFrame = fn => later(fn, 16);
+    context.cancelAnimationFrame = clear;
+  }
+  if (options.spawn) context.ksu.spawn = (cmd, args, opts, name) => {
+    commands.push({cmd, args, opts, name, child: win[name]});
+    if (typeof options.spawn === 'function') return options.spawn();
+  };
   ui.runInNewContext(context);
   return {ids, win, doc, buttons, requests, commands, opened, clipboard, writes, tick,
     request: () => requests.at(-1), command: () => commands.at(-1),
@@ -141,10 +149,11 @@ test('only the visible tab reads; one complete request precedes the next poll', 
 test('hidden and pagehide stop I/O, abort old reads/bridge callbacks, and resume immediately', () => {
   const a = app({hidden: true, bridge: true, hash: ''}); a.tick(60000);
   assert.equal(a.requests.length, 0); assert.equal(a.commands.length, 0);
-  a.hide(false); const old = a.request(), auto = a.command();
+  a.hide(false); assert.equal(a.commands.length, 0);
+  a.ids.btnOpen.click(); const old = a.request(), manual = a.command();
   assert.equal(a.requests.length, 1); assert.equal(a.commands.length, 1);
-  a.hide(true); assert.ok(old.aborted); assert.equal(a.win[auto.name], undefined);
-  old.reply(snapshot()); auto.cb(0, login); a.tick(60000);
+  a.hide(true); assert.ok(old.aborted); assert.equal(a.win[manual.name], undefined);
+  old.reply(snapshot()); manual.cb(0, login); a.tick(60000);
   noAddresses(a); assert.equal(a.opened.length, 0); assert.equal(a.requests.length, 1);
   a.hide(false); const newer = a.request(); newer.reply(snapshot()); old.error();
   assert.match(a.text('statusText'), /运行中/); assert.equal(a.commands.length, 1);
@@ -177,6 +186,7 @@ test('static file hosts may lack a status code; HTTP status zero and synchronous
   for (const bad of [{xhrError: true}, {sendError: true}]) {
     const a = app({...bad, bridge: true, hash: ''});
     assert.match(a.text('statusText'), /读取失败/); noAddresses(a);
+    assert.equal(a.commands.length, 0); a.ids.btnOpen.click();
     assert.equal(a.commands.length, 1); a.command().cb(0, login); assert.deepEqual(a.opened, [login]);
   }
 });
@@ -230,10 +240,10 @@ test('P2 panelAddress contract is canonical loopback HTTP, explicit port and roo
   }
 });
 
-test('P1 auto/manual use only the fresh controller callback; no DOM, copy or storage of the login link', () => {
+test('P1 requires a click and a fresh controller callback; no DOM, copy or storage of the login link', () => {
   for (const [hash, base] of [['', bare], ['#status', 'http://[::1]:1/'], ['#status', 'http://127.7.0.42:65535/']]) {
     const a = app({bridge: true, hash}); a.request().reply(snapshot({webUrl: ''}));
-    if (hash) { assert.equal(a.commands.length, 0); a.ids.btnOpen.click(); }
+    assert.equal(a.commands.length, 0); a.ids.btnOpen.click();
     const c = a.command(); assert.equal(c.cmd, 'sh /data/adb/modules/magpie/scripts/magpie.service webui-url');
     assert.equal(c.opts, '{}'); a.ids.btnOpen.click(); assert.equal(a.commands.length, 1);
     assert.ok(a.ids.btnOpen.disabled); assert.match(a.text('btnOpen'), /正在核验/);
@@ -262,8 +272,8 @@ test('P1 fails closed on controller failure or non-contract output, reports fail
 });
 
 test('P1 timeout, late/double callbacks, and a hash change before dispatch cannot navigate', () => {
-  const a = app({bridge: true, hash: ''}); const auto = a.command();
-  a.win.location.hash = '#status'; auto.cb(0, login); assert.deepEqual(a.opened, []);
+  const a = app({bridge: true}); a.ids.btnOpen.click(); const first = a.command();
+  a.win.location.hash = '#status'; first.cb(0, login); assert.deepEqual(a.opened, []);
   a.ids.btnOpen.click(); const old = a.command(); a.tick(10000);
   assert.equal(a.win[old.name], undefined); assert.equal(a.ids.btnOpen.disabled, false);
   a.ids.btnOpen.click(); const next = a.command(); assert.notEqual(next.name, old.name);
@@ -426,10 +436,109 @@ test('producer emits the legacy clock plus an absolute sample time, mode 0600 an
 
 const storePrefix = 'sh /data/adb/modules/magpie/action.sh storage ';
 const report = (extra = {}) => JSON.stringify({mode: 'keep', total: 100, binary: 20, cache: 40,
-  config: 30, bun: 15, backup: 2, usage: 1, rejected: 0, ...extra}) + '\n';
+  config: 30, bun: 15, backup: 2, usage: 1, rejected: 0, bunRuntime: 5, bunShared: 6, bunFree: 9,
+  model: 7, plugins: 20, history: 3, configAssets: 4, configOther: 9, runtime: 4, otherData: 6, module: 2,
+  bunPluginShared: 6, core: 16, logs: 2, ...extra}) + '\n';
 function storageApp(bridge = true) {
-  const a = app({bridge}); a.page('storage'); return a;
+  const a = app({bridge}); a.page('storage'); a.tick(32); return a;
 }
+
+test('Web opens the module home and storage is reachable without a panel request', () => {
+  for (const hash of ['', '#status', '#unknown']) {
+    const a = app({bridge: true, hash});
+    assert.ok(a.ids['page-home'].classList.has('active'));
+    assert.equal(a.request().file, 'status.json'); a.request().reply(snapshot());
+    a.tick(5000); a.request().reply(snapshot());
+    a.win.emit('pagehide'); a.win.emit('pageshow');
+    assert.deepEqual(a.commands.map(c => c.cmd), []);
+    a.page('storage'); assert.ok(a.ids['page-storage'].classList.has('active'));
+    a.tick(32); assert.deepEqual(a.commands.map(c => c.cmd), [storePrefix + 'report']);
+    a.command().cb(0, report()); assert.equal(a.text('storeTotal'), '100 KiB');
+    a.page('home'); assert.equal(a.ids.btnOpen.disabled, false);
+    assert.equal(a.commands.length, 1); assert.deepEqual(a.opened, []);
+  }
+});
+
+test('storage paints before scanning, cancels queued reads and shares one in-flight scan', () => {
+  const a = app({bridge: true, spawn: true});
+  a.page('storage'); assert.ok(a.ids['page-storage'].classList.has('active'));
+  assert.equal(a.commands.length, 0); assert.match(a.text('storeMessage'), /正在统计存储占用/);
+  assert.ok(a.ids.storeRefresh.disabled && a.ids.storeOverview.hidden && a.ids.storeActions.hidden);
+  a.tick(16); assert.equal(a.commands.length, 0); a.page('home'); a.tick(50);
+  assert.equal(a.commands.length, 0);
+  a.page('storage'); a.tick(16); a.hide(true); a.tick(50); assert.equal(a.commands.length, 0);
+  a.hide(false); a.tick(32); const first = a.command();
+  assert.equal(first.cmd, 'sh'); assert.deepEqual(JSON.parse(first.args), ['/data/adb/modules/magpie/action.sh', 'storage', 'report']);
+  assert.equal(first.opts, '{}'); a.ids.storeRefresh.click(); assert.equal(a.commands.length, 1);
+  a.page('log'); assert.equal(a.request().file, 'lastlog.txt');
+  a.page('storage'); a.tick(32); const fresh = a.command().child;
+  assert.equal(fresh, first.child); assert.equal(a.commands.length, 1);
+  assert.ok(a.ids.storeOverview.hidden && a.ids.storeRefresh.disabled);
+  fresh.stderr.emit('data', fixtureKey); fresh.stdout.emit('data', report());
+  assert.ok(a.ids.storeOverview.hidden); fresh.emit('exit', 0);
+  assert.equal(a.text('storeTotal'), '100 KiB'); assert.equal(a.text('storeMessage'), '');
+  assert.ok(!a.ids.storeRefresh.disabled && !a.ids.storeMessage.classList.has('loading'));
+  assert.deepEqual(a.writes, []);
+  a.ids.config.click(); a.ids.storeApply.click(); assert.equal(a.command().cmd, storePrefix + 'config');
+  a.command().cb(0, ''); a.tick(32); assert.equal(a.commands.length, 2); assert.equal(a.text('config'), '当前');
+});
+
+test('async scan fails closed and permits retry, legacy exec also waits for paint', async () => {
+  for (const failure of ['throw', 'reject', 'timeout', 'error', 'nonzero', 'invalid', 'oversize']) {
+    const a = app({bridge: true, hash: '#storage', spawn() {
+      if (failure === 'throw') throw Error(fixtureKey);
+      if (failure === 'reject') return Promise.reject(Error(fixtureKey));
+    }});
+    a.tick(32); await Promise.resolve(); const child = a.command().child;
+    if (failure === 'timeout') a.tick(60000);
+    if (failure === 'error') child.emit('error', Error(fixtureKey));
+    child.stdout.emit('data', failure === 'invalid' ? fixtureKey : failure === 'oversize' ? ' '.repeat(5000) + report() : report());
+    child.emit('exit', failure === 'nonzero' ? 1 : 0);
+    assert.match(a.text('storeMessage'), /读取失败/); assert.equal(a.commands.length, 1);
+    assert.ok(!a.ids.storeMessage.classList.has('loading') && !a.ids.storeRefresh.disabled && a.ids.storeActions.hidden);
+    a.ids.storeRefresh.click(); a.tick(32); assert.equal(a.commands.length, 2);
+  }
+  for (const noFrames of [true, false]) {
+    const a = app({bridge: true, noFrames}); a.page('storage');
+    assert.equal(a.commands.length, 0); a.tick(32); assert.equal(a.command().cmd, storePrefix + 'report');
+    a.command().cb(0, report()); assert.equal(a.text('storeTotal'), '100 KiB');
+  }
+});
+
+test('storage reuses one result across tabs and resume until manual refresh or a new document', () => {
+  const a = storageApp(); a.command().cb(0, report());
+  a.ids.purge.click(); a.page('home'); a.page('log'); a.page('storage'); a.tick(1000);
+  assert.equal(a.commands.length, 1); assert.ok(!a.ids.storeOverview.hidden && !a.ids.storeActions.hidden);
+  assert.ok(a.ids.storeConfirm.hidden); a.ids.storeApply.click(); assert.equal(a.commands.length, 1);
+  const stamp = a.text('storeUpdated'); assert.match(stamp, /^更新于 \d\d-\d\d \d\d:\d\d:\d\d$/);
+  a.ids.storeRefresh.click(); a.tick(16); a.page('home'); a.page('storage'); a.tick(32);
+  assert.equal(a.commands.length, 1); assert.ok(!a.ids.storeActions.hidden && !a.ids.storeRefresh.disabled);
+  a.win.emit('pagehide'); a.tick(86400000); a.win.emit('pageshow'); a.tick(100);
+  assert.equal(a.text('storeUpdated'), stamp); assert.equal(a.commands.length, 1);
+  a.ids.storeRefresh.click(); a.ids.storeRefresh.click(); a.tick(32);
+  assert.equal(a.commands.length, 2); assert.equal(a.text('storeUpdated'), stamp);
+  assert.ok(!a.ids.storeOverview.hidden && a.ids.storeActions.hidden);
+  a.tick(4000); a.command().cb(0, report({total: 2048, binary: 1968, cache: 40, config: 30, runtime: 4, otherData: 6}));
+  assert.equal(a.text('storeTotal'), '2 MiB'); assert.notEqual(a.text('storeUpdated'), stamp);
+  assert.deepEqual(a.writes, []);
+  const b = storageApp(); assert.equal(b.commands.length, 1); assert.equal(b.text('storeUpdated'), '');
+  assert.ok(b.ids.storeOverview.hidden);
+});
+
+test('storage accepts a completed read off-tab without navigating, and preserves the last good sample on failure', () => {
+  const a = storageApp(); a.page('home'); a.tick(1400); a.command().cb(0, report());
+  assert.ok(a.ids['page-home'].classList.has('active')); assert.equal(a.request().file, 'status.json');
+  a.page('storage'); a.tick(32); assert.equal(a.commands.length, 1);
+  const stamp = a.text('storeUpdated'); assert.ok(stamp);
+  a.ids.storeRefresh.click(); a.tick(32); const failed = a.command(); a.tick(60000);
+  failed.cb(0, report({total: 500, binary: 420, cache: 40, config: 30, runtime: 4, otherData: 6})); a.page('home'); a.page('storage'); a.tick(32);
+  assert.equal(a.commands.length, 2); assert.equal(a.text('storeUpdated'), stamp);
+  assert.match(a.text('storeMessage'), /读取失败.*上次/); assert.equal(a.text('storeTotal'), '100 KiB');
+  assert.ok(!a.ids.storeOverview.hidden && a.ids.storeActions.hidden);
+  a.ids.purge.click(); a.ids.storeApply.click(); assert.equal(a.commands.length, 2);
+  a.ids.storeRefresh.click(); a.tick(32); a.command().cb(0, report({total: 400, binary: 320, cache: 40, config: 30, runtime: 4, otherData: 6}));
+  assert.equal(a.text('storeTotal'), '400 KiB'); assert.ok(!a.ids.storeActions.hidden);
+});
 
 test('storage reads on demand, counts nested items once and handles an empty directory', () => {
   const a = storageApp(); assert.equal(a.command().cmd, storePrefix + 'report');
@@ -442,12 +551,16 @@ test('storage reads on demand, counts nested items once and handles an empty dir
   }
   assert.ok(a.ids.keep.disabled); assert.ok(a.ids['clean-rejected'].disabled);
   a.tick(60000); assert.equal(a.commands.length, 1); assert.equal(a.requests.length, 1);
-  a.ids.storeRefresh.click(); a.command().cb(0, report({total: 0, binary: 0, cache: 0, config: 0, bun: 0, usage: 0, backup: 0}));
+  const empty = Object.fromEntries(Object.keys(JSON.parse(report())).map(k => [k, k === 'mode' ? 'keep' : 0]));
+  a.ids.storeRefresh.click(); a.tick(32); a.command().cb(0, report(empty));
   assert.equal(a.text('storeTotal'), '0 KiB'); assert.equal(a.ids['meter-other'].style.width, '0%');
-  a.ids.storeRefresh.click(); a.command().cb(0, report({total: 1572864})); assert.equal(a.text('storeTotal'), '1.5 GiB');
+  assert.equal(a.text('detail-plugins'), '0 KiB'); assert.match(a.text('detail-bun-note'), /暂无/);
+  assert.doesNotMatch(a.text('detail-plugins-note'), /已计入/);
+  a.ids.storeRefresh.click(); a.tick(32); a.command().cb(0, report({total: 1572864, binary: 1572864 - 80}));
+  assert.equal(a.text('storeTotal'), '1.5 GiB');
 });
 
-test('each storage action requires inline confirmation, dispatches once and refreshes on success', () => {
+test('each storage action requires confirmation and preserves the sample until manual refresh', () => {
   for (const op of ['keep', 'config', 'purge', 'clean-bun', 'clean-backup', 'clean-rejected', 'clean-usage']) {
     const a = storageApp(); a.command().cb(0, report({mode: op === 'keep' ? 'config' : 'keep', rejected: 1}));
     a.ids[op].click(); assert.equal(a.ids.storeConfirm.hidden, false);
@@ -456,8 +569,14 @@ test('each storage action requires inline confirmation, dispatches once and refr
     a.ids.storeCancel.click(); a.ids.storeApply.click(); assert.equal(a.commands.length, 1);
     a.ids[op].click(); a.ids.storeApply.click(); a.ids.storeApply.click();
     const task = a.command(); assert.equal(task.cmd, storePrefix + op); assert.equal(a.commands.length, 2);
-    task.cb(0, fixtureKey); task.cb(0, ''); assert.equal(a.commands.length, 3);
-    assert.equal(a.command().cmd, storePrefix + 'report'); assert.equal(a.win[task.name], undefined);
+    const stamp = a.text('storeUpdated'); a.tick(2000);
+    task.cb(0, fixtureKey); task.cb(0, ''); a.tick(32); assert.equal(a.commands.length, 2);
+    assert.equal(a.win[task.name], undefined); assert.equal(a.text('storeUpdated'), stamp);
+    a.page('home'); a.page('storage'); a.tick(32); assert.equal(a.commands.length, 2);
+    assert.ok(a.ids[op].disabled && !a.ids.storeActions.hidden);
+    if (op.startsWith('clean-')) assert.match(a.text('storeMessage'), /清理完成.*刷新/);
+    else assert.equal(a.text(op), '当前');
+    a.ids.storeRefresh.click(); a.tick(32); assert.equal(a.command().cmd, storePrefix + 'report');
     assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
     a.command().cb(0, report()); assert.equal(a.text('keep'), '当前');
   }
@@ -465,28 +584,37 @@ test('each storage action requires inline confirmation, dispatches once and refr
 
 test('storage rejects malformed sizes, untrusted modes and diagnostics without leaking output', () => {
   const a = storageApp(); a.command().cb(0, report());
+  assert.equal(a.text('detail-bun-cache'), '15 KiB');
+  assert.equal(a.text('detail-plugins'), '20 KiB');
+  assert.match(a.text('detail-bun-note'), /共享 6 KiB.*释放 9 KiB/);
   for (const out of ['{', 'null', report() + fixtureKey, report({mode: 'purge; ' + fixtureKey}),
     report({config: -1}), report({usage: 0.5}), report({backup: '2'}), report({total: 10}),
-    report({bun: undefined}), report({total: 2 ** 54}), report({rejected: 20})]) {
-    a.ids.storeRefresh.click(); a.command().cb(0, out); assert.match(a.text('storeMessage'), /读取失败/);
-    assert.ok(a.ids.storeActions.hidden && a.ids.storeOverview.hidden);
+    report({model: 21}), report({usage: 4}), report({logs: 5}), report({core: 19}), report({total: 101}),
+    report({bun: undefined}), report({total: 2 ** 54}), report({rejected: 20}), report({bunShared: 16}),
+    report({bunFree: 8}), report({configOther: 4}), report({bunPluginShared: 7, configOther: 10}),
+    report({diagnostic: fixtureKey}), ' '.repeat(4097) + report()]) {
+    a.ids.storeRefresh.click(); a.tick(32); a.command().cb(0, out); assert.match(a.text('storeMessage'), /读取失败/);
+    assert.ok(a.ids.storeActions.hidden && !a.ids.storeOverview.hidden && !a.ids.storeDetails.hidden);
+    assert.equal(a.text('detail-plugins'), '20 KiB');
     a.ids.purge.click(); a.ids.storeApply.click(); assert.ok(a.commands.every(c => c.cmd === storePrefix + 'report'));
     assert.ok(Object.values(a.ids).every(n => !n.textContent.includes(fixtureKey)));
   }
-  a.ids.storeRefresh.click(); a.command().cb(1, report()); assert.ok(a.ids.storeActions.hidden);
+  a.ids.storeRefresh.click(); a.tick(32); a.command().cb(1, report()); assert.ok(a.ids.storeActions.hidden);
 });
 
 test('storage ignores stale callbacks and cancels confirmation across tabs, visibility and timeout', () => {
-  const a = storageApp(), old = a.command(); a.page('home'); assert.equal(a.win[old.name], undefined);
-  a.page('storage'); old.cb(0, report()); assert.ok(a.ids.storeActions.hidden);
-  a.command().cb(0, report()); a.ids.purge.click(); a.hide(true); a.hide(false);
-  a.command().cb(0, report()); a.ids.storeApply.click(); assert.equal(a.commands.length, 3);
+  const a = storageApp(), old = a.command(); a.tick(60000); assert.equal(a.win[old.name], undefined);
+  a.ids.storeRefresh.click(); a.tick(32); old.cb(0, report()); assert.ok(a.ids.storeActions.hidden);
+  a.command().cb(0, report()); a.ids.purge.click(); a.hide(true); a.hide(false); a.tick(32);
+  a.ids.storeApply.click(); assert.equal(a.commands.length, 2);
   a.ids.config.click(); a.ids.storeApply.click(); const save = a.command(); a.tick(30000);
   assert.match(a.text('storeMessage'), /未确认/); assert.equal(a.win[save.name], undefined);
-  a.ids.storeRefresh.click(); const fresh = a.command(); save.cb(0, ''); assert.equal(a.command(), fresh);
+  a.ids.storeRefresh.click(); a.tick(32); const fresh = a.command(); save.cb(0, ''); assert.equal(a.command(), fresh);
   fresh.cb(0, report()); a.ids['clean-usage'].click(); a.ids.storeApply.click(); const clean = a.command();
   a.win.emit('pagehide'); clean.cb(0, ''); assert.equal(a.command(), clean); assert.equal(a.text('toast'), '');
-  a.win.emit('pageshow'); const read = a.command(); a.tick(30000); read.cb(0, report());
+  a.win.emit('pageshow'); a.tick(32); assert.equal(a.command(), clean);
+  assert.match(a.text('storeMessage'), /未确认/); assert.ok(a.ids.storeActions.hidden);
+  a.ids.storeRefresh.click(); a.tick(32); const read = a.command(); a.tick(60000); read.cb(0, report());
   assert.match(a.text('storeMessage'), /读取失败/); assert.ok(a.ids.storeActions.hidden);
 });
 
@@ -502,9 +630,47 @@ test('storage host exceptions, missing bridge and failed cleanup leave no active
 });
 
 test('direct storage link skips panel navigation and cancels a pending redirect', () => {
-  const a = app({bridge: true, hash: '#storage'});
+  const a = app({bridge: true, hash: '#storage'}); a.tick(32);
   assert.deepEqual(a.commands.map(c => c.cmd), [storePrefix + 'report']);
-  const b = app({bridge: true, hash: ''}); const first = b.command();
-  b.win.location.hash = '#storage'; b.win.emit('hashchange'); first.cb(0, login);
+  assert.equal(a.requests.length, 0); a.command().cb(0, report());
+  a.page('home'); a.hide(true); a.hide(false); a.tick(32);
+  assert.equal(a.request().file, 'status.json'); assert.equal(a.commands.length, 1);
+  a.ids.btnOpen.click(); a.command().cb(0, login); assert.deepEqual(a.opened, [login]);
+  const b = app({bridge: true}); b.ids.btnOpen.click(); const first = b.command();
+  b.win.location.hash = '#storage'; b.win.emit('hashchange'); b.tick(32); first.cb(0, login);
   assert.deepEqual(b.opened, []); assert.equal(b.command().cmd, storePrefix + 'report');
+  const c = app({bridge: true, hidden: true, hash: '#storage'});
+  assert.equal(c.commands.length, 0); c.hide(false); c.tick(32);
+  assert.deepEqual(c.commands.map(task => task.cmd), [storePrefix + 'report']);
+});
+
+test('storage rejects legacy and incomplete reports, and checks every numeric field', () => {
+  const a = storageApp(), data = JSON.parse(report());
+  a.command().cb(0, JSON.stringify(Object.fromEntries(Object.entries(data).slice(0, 9))));
+  a.page('home'); a.page('storage'); a.tick(1000);
+  assert.equal(a.commands.length, 1); assert.match(a.text('storeMessage'), /读取失败/);
+  for (const key of Object.keys(data).filter(k => k !== 'mode')) {
+    for (const bad of [undefined, '0', -1, 0.5, 2 ** 53, null, false]) {
+      a.ids.storeRefresh.click(); a.tick(32); a.command().cb(0, report({[key]: bad}));
+      assert.ok(a.ids.storeDetails.hidden && a.ids.storeOverview.hidden && a.ids.storeActions.hidden, key);
+      assert.equal(a.text('storeUpdated'), '');
+    }
+  }
+});
+
+test('storage maps all detail rows and never replaces zero reclaimable with cache usage', () => {
+  const a = storageApp(); a.command().cb(0, report({bunFree: 0, bunShared: 15}));
+  for (const [key, size] of Object.entries({core: 16, 'bin-other': 4, 'bun-runtime': 5, model: 7,
+    plugins: 20, 'bun-cache': 15, 'cache-other': 13, history: 3, config: 13, logs: 2, other: 8, module: 2})) {
+    assert.equal(a.text('detail-' + key), size + ' KiB');
+  }
+  const stamp = a.text('storeUpdated');
+  assert.match(a.text('detail-plugins-note'), /6 KiB/);
+  assert.match(a.text('detail-bun-note'), /共享 15 KiB.*释放 0 KiB/);
+  a.ids['clean-bun'].click(); assert.match(a.text('storeQuestion'), /占用 15 KiB.*释放 0 KiB/);
+  a.ids.storeApply.click(); a.command().cb(0, ''); a.tick(1500);
+  a.ids.config.click(); a.ids.storeApply.click(); a.command().cb(0, '');
+  assert.equal(a.text('config'), '当前'); assert.match(a.text('storeMessage'), /清理完成.*刷新/);
+  assert.equal(a.commands.length, 3); assert.equal(a.text('storeUpdated'), stamp);
+  assert.ok(a.ids['clean-bun'].disabled); assert.equal(a.text('detail-bun-cache'), '15 KiB');
 });

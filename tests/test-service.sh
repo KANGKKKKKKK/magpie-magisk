@@ -288,8 +288,8 @@ if grep -Eq 'apiKey|webKey|webUrlKey|web-password-sentinel|sk-1234567890secret' 
 if grep -Eq 'web-password-sentinel|sk-1234567890secret|Bearer abcdefghijklmnop' "$B/webroot/lastlog.txt"; then bad "公开日志快照未脱敏"; else ok "WebUI 日志快照遮盖常见 URL/Bearer/API key"; fi
 if grep -Eq 'webUrlKey|webKey|web\.key|window\.open|href = d\.webUrl' "$SRCDIR/webroot/index.html"; then bad "模块 WebView 从静态快照取密码或带密码链接"; else ok "模块 WebView 不从静态快照取密码链接"; fi
 if grep -Fq 'magpie.service webui-url' "$SRCDIR/webroot/index.html" && grep -Fq 'ksu.exec' "$SRCDIR/webroot/index.html" &&
-   grep -Fq "location.hash !== '#status'" "$SRCDIR/webroot/index.html"; then
-  ok "KernelSU WebUI 经 ksu.exec 向控制器取 P1 登录链接，#status 保留 P2"
+   grep -Fq "\$('btnOpen').addEventListener('click', openP1)" "$SRCDIR/webroot/index.html"; then
+  ok "KernelSU WebUI 面板按钮经 ksu.exec 向控制器取 P1 登录链接"
 else bad "KernelSU WebUI 入口未接到本体面板（P1）"; fi
 
 echo "== 7 看门狗也要等开机：两条启动路径不会在开机过程中抢着 start"

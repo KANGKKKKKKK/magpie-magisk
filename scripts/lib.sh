@@ -880,6 +880,107 @@ magpie_bin_usable() {
   [ -f "$1" ] && [ -x "$1" ] && is_elf_file "$1"
 }
 
+# Count allocated 512-byte blocks, without following links or writing a scan file.
+# The repeated root marks successful find completion even on shells without pipefail.
+# Each stat batch declares its length so a missing record cannot look like zero.
+magpie_storage_report() (
+  export LC_ALL=C
+  [ -d "${MODDIR:-}" ] && [ ! -L "$MODDIR" ] || exit 1
+  module=$(du -skx "$MODDIR" 2>/dev/null) || exit 1
+  module=${module%"$MODDIR"}
+  case "$module" in *"$(printf '\t')") module=${module%?} ;; *) exit 1 ;; esac
+  case "$module" in ''|*[!0-9]*) exit 1 ;; esac
+  {
+    { find "$root" -xdev -print0 && printf '%s\0' "$root"; } |
+      xargs -0 -n 240 -s 65536 sh -c '
+        printf "BATCH %s\n" "$#" && stat -c "%d:%i %b %h %f %n" "$@"
+      ' sh && printf 'DONE\n'
+  } 2>/dev/null | awk -v r="$root" -v m="$mode" -v mod="$module" '
+    function under(p, dir) { return p==dir || index(p,dir "/")==1 }
+    # Lower ranks own shared blocks in the overview, regardless of scan order.
+    function bucket(p) {
+      if (under(p,bun)) return 1
+      if (under(p,plugins)) return 2
+      if (p=="/bin/magpie") return 3
+      if (p=="/bin/magpie.bak") return 4
+      if (p=="/bin/magpie.rejected") return 5
+      if (under(p,"/bin")) return 6
+      if (under(p,c "/bun")) return 7
+      if (under(p,c "/astrlink-guard")) return 8
+      if (under(p,c)) return 9
+      if (p==f "/usage.jsonl") return 10
+      if (under(p,f)) {
+        if (substr(p,length(f)+2) ~ /^(routing|masking|fingerprint|session-reset)(\/|$)/) return 11
+        if (under(p,f "/icons") || under(p,f "/auto-backups")) return 12
+        return 13
+      }
+      if (p ~ /^\/run\/(magpie|watchdog)\.log(\.1)?$/) return 14
+      if (under(p,"/run")) return 15
+      return 16
+    }
+    function kib(blocks) { return int((blocks+1)/2) }
+    function field(name,value) { printf ",\"%s\":%.0f",name,value }
+    BEGIN {
+      c="/data/.cache/magpie"; f="/data/.config/magpie"
+      bun=c "/bun/install-cache"; plugins=f "/plugins"; max=9007199254740991
+    }
+    /^BATCH [1-9][0-9]*$/ && !left && !done { left=$2; next }
+    $0=="DONE" && !left && !done { done=1; next }
+    {
+      if (done || left<=0 || $1 !~ /^[0-9]+:[0-9]+$/ || $2 !~ /^[0-9]+$/ ||
+          $3 !~ /^[1-9][0-9]*$/ || $4 !~ /^[0-9a-fA-F]+$/) { bad=1; exit 1 }
+      left--; id=$1; blocks=$2+0; links=$3+0; directory=($4 ~ /^4...$/)
+      sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "")
+      if (!under($0,r) || roots==2 || blocks>max) { bad=1; exit 1 }
+      if ($0==r) {
+        if (!directory) { bad=1; exit 1 }
+        if (++roots==2) { if (id!=rootid) bad=1; next }
+        rootid=id
+      }
+      p=substr($0,length(r)+1); k=bucket(p)
+      if (directory || links==1) { sum[k]+=blocks; next }
+      if (id in owner) {
+        if (size[id]!=blocks || count[id]!=links) { bad=1; exit 1 }
+        if (k<owner[id]) owner[id]=k
+      } else { owner[id]=k; size[id]=blocks; count[id]=links }
+      seen[id]++
+      if (k==1) cached[id]++
+      if (k==2) installed[id]=1
+    }
+    END {
+      if (bad || !done || left || roots!=2 || mod+0>max) exit 1
+      for (id in owner) {
+        if (seen[id]>count[id]) exit 1
+        sum[owner[id]]+=size[id]
+        if (cached[id] && cached[id]<count[id]) {
+          shared+=size[id]
+          if (installed[id]) common+=size[id]
+        }
+      }
+      # Round cumulative boundaries once. Adjacent differences conserve total KiB.
+      for (i=1;i<=16;i++) {
+        total+=sum[i]; part[i]=kib(total)-previous; previous=kib(total)
+      }
+      if (total>max || common>shared || shared>sum[1]) exit 1
+      # Match standalone du for both directories even when their block counts
+      # are odd. Absorb a possible 1 KiB rounding difference in residual data.
+      pluginKiB=kib(sum[2]+common)
+      delta=pluginKiB-kib(common)-part[2]
+      if (part[16]<delta) exit 1
+      part[2]+=delta; part[16]-=delta
+      printf "{\"mode\":\"%s\"",m
+      field("total",kib(total)); field("binary",part[3]+part[4]+part[5]+part[6])
+      field("cache",part[1]+part[7]+part[8]+part[9])
+      field("config",part[2]+part[10]+part[11]+part[12]+part[13])
+      field("bun",part[1]); field("backup",part[4]); field("usage",part[10]); field("rejected",part[5])
+      field("bunRuntime",part[7]); field("bunShared",kib(shared)); field("bunFree",part[1]-kib(shared))
+      field("model",part[8]); field("plugins",pluginKiB); field("history",part[10]+part[11])
+      field("configAssets",part[12]); field("configOther",part[13]); field("runtime",part[14]+part[15])
+      field("otherData",part[16]); field("module",mod); field("bunPluginShared",kib(common))
+      field("core",part[3]); field("logs",part[14]); printf "}\n"
+    }'
+)
+
 # Storage is deliberately confined to the default private tree. Never accept a path
 # from WebUI. A policy is single-use and tied to the binary the user reviewed.
 magpie_storage() (
@@ -926,21 +1027,14 @@ magpie_storage() (
   fi
   mode=keep
   if [ -f "$policy" ]; then
-    case "$(cat "$policy")" in
+    policy_text=$(cat "$policy") || exit 1
+    case "$policy_text" in
       "config $signature") mode=config ;;
       "purge $signature") mode=purge ;;
     esac
   fi
   if [ "$op" = report ]; then
-    # One traversal counts hard links only once. No filenames leave the process.
-    { du -akx "$root" && echo END_OF_DU; } | awk -v r="$root" -v m="$mode" '
-      $0=="END_OF_DU" {ok=1; next}
-      /^[0-9]+[ \t]/ {size=$1; sub(/^[0-9]+[ \t]+/, ""); if(index($0,r)==1 && length($0)<length(r)+48) a[substr($0,length(r)+1)]=size}
-      END {
-        if (!ok || !("" in a)) exit 1
-        c="/data/.cache/magpie"; f="/data/.config/magpie"
-        printf "{\"mode\":\"%s\",\"total\":%.0f,\"binary\":%.0f,\"cache\":%.0f,\"config\":%.0f,\"bun\":%.0f,\"backup\":%.0f,\"usage\":%.0f,\"rejected\":%.0f}\n",m,a[""],a["/bin"],a[c],a[f],a[c"/bun/install-cache"],a["/bin/magpie.bak"],a[f"/usage.jsonl"],a["/bin/magpie.rejected"]
-      }'
+    magpie_storage_report
     exit $?
   fi
   case "$op" in

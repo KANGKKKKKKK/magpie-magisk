@@ -54,11 +54,81 @@ class Storage(unittest.TestCase):
         self.assertEqual(d['mode'], 'keep')
         self.assertGreaterEqual(d['total'], d['config'] + d['binary'] + d['cache'])
         self.assertGreater(d['bun'], 0)
+        self.assertEqual(d['bunShared'], 0)
+        self.assertEqual(d['bunFree'], d['bun'])
         self.call('purge')
         self.assertEqual(json.loads(self.call('report'))['mode'], 'purge')
         self.call('keep')
         self.call('uninstall')
         self.assertTrue(self.bin.exists() and self.usage.exists() and self.cache.exists())
+
+    def test_bun_cache_hardlinks_distinguish_reclaimable_space(self):
+        installed = self.data / 'data/.config/magpie/plugins/node_modules/pkg'
+        installed.mkdir(parents=True)
+        cache_file = self.cache / 'package'
+        cache_file.write_bytes(b'x' * 4096)
+        installed_file = installed / 'file'
+        os.link(cache_file, installed_file)
+        private = self.cache / 'private'
+        private.write_bytes(b'y' * 2048)
+        d = json.loads(self.call('report'))
+        self.assertEqual(d['bunShared'], 4)
+        self.assertEqual(d['bunFree'], d['bun'] - 4)
+        self.assertGreaterEqual(d['plugins'], d['bunShared'])
+        self.assertEqual(d['bunPluginShared'], d['bunShared'])
+        self.assertEqual(d['config'], d['plugins'] - d['bunPluginShared'] + d['history']
+                         + d['configAssets'] + d['configOther'])
+        self.call('clean-bun')
+        after = json.loads(self.call('report'))
+        self.assertEqual(after['bun'], 0)
+        self.assertEqual(after['plugins'], d['plugins'])
+        self.assertEqual(installed_file.read_bytes(), b'x' * 4096)
+        self.assertLessEqual(abs(d['total'] - after['total'] - d['bunFree']), 1)
+
+    def test_link_counts_inside_and_outside_cache(self):
+        item = self.cache / 'package'
+        item.write_bytes(b'z' * 16384)
+        os.link(item, self.cache / 'second name')
+        d = json.loads(self.call('report'))
+        self.assertEqual(d['bunShared'], 0)
+        os.link(item, self.base / 'outside')
+        after = json.loads(self.call('report'))
+        self.assertEqual(after['bun'], d['bun'])
+        self.assertEqual(after['bunShared'], item.stat().st_blocks // 2)
+        self.assertEqual(after['bunPluginShared'], 0)
+        self.assertEqual(after['bunFree'], d['bun'] - after['bunShared'])
+
+    def test_module_and_allocated_totals(self):
+        for suffix in ('data/.cache/magpie/astrlink-guard/model', 'data/.cache/magpie/bun/runtime',
+                       'data/.config/magpie/icons/icon', 'data/.config/magpie/routing/history',
+                       'bin/magpie.bak', 'bin/magpie.rejected', 'run/watchdog.log.1'):
+            path = self.data / suffix
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x' * 8192)
+        (self.mod / 'asset').write_bytes(b'y' * 65536)
+        (self.mod / 'link').symlink_to(self.data)
+        d = json.loads(self.call('report'))
+        for key, root in [('total', self.data), ('module', self.mod)]:
+            actual = int(subprocess.check_output(['du', '-skx', root]).split()[0])
+            self.assertEqual(d[key], actual)
+        self.assertEqual(d['total'], sum(d[k] for k in ('binary', 'cache', 'config', 'runtime', 'otherData')))
+        for k in ('core', 'backup', 'rejected', 'logs', 'configAssets', 'model', 'bunRuntime'):
+            self.assertGreater(d[k], 0, k)
+        self.assertGreater(d['history'], d['usage'])
+        self.assertGreaterEqual(d['runtime'], d['logs'])
+        self.assertTrue(all(type(n) is int and 0 <= n < 2**53 for k, n in d.items() if k != 'mode'))
+
+    def test_scan_command_failure_or_partial_output_has_no_json(self):
+        for name, script in [('du', 'exit 1'), ('du', 'echo broken'), ('find', 'printf "%s\\\\0" "$1"; exit 1'),
+                             ('xargs', 'exit 1'), ('stat', 'case "$2" in *%b*) exit 0;; esac\nexec /usr/bin/stat "$@"')]:
+            with self.subTest(name=name, script=script):
+                path = self.base / name
+                path.write_text('#!/bin/sh\n' + script + '\n')
+                path.chmod(0o755)
+                try:
+                    self.assertEqual(self.call('report', False), '')
+                finally:
+                    path.unlink()
 
     def test_config(self):
         self.call('config')

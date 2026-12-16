@@ -217,9 +217,20 @@
   @media (prefers-color-scheme: dark) { #page-storage { --hint: #adb4bf; } }
   #page-storage [hidden] { display: none !important; }
   #page-storage .card-h, #page-storage .tip { color: var(--hint); font-size: 12px; }
-  #storeRefresh { margin-left: auto; }
+  .store-heading { flex-wrap: wrap; }
+  .store-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  #storeUpdated { font-weight: 400; text-align: right; letter-spacing: normal; }
+  #storeRefresh { flex: none; }
   #storeMessage { padding: 0 13px 13px; color: var(--hint); }
   #storeMessage:empty { display: none; }
+  #storeMessage.loading { display: flex; align-items: center; gap: 10px; padding-block: 18px 26px; }
+  #storeMessage.loading::before {
+    content: ""; width: 16px; height: 16px; flex: none; border: 2px solid var(--line);
+    border-top-color: var(--accent); border-right-color: var(--accent); border-radius: 50%;
+    animation: store-spin .8s linear infinite;
+  }
+  @keyframes store-spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { #storeMessage.loading::before { animation: none; } }
   #storeTotal { font-size: 28px; font-weight: 650; letter-spacing: -.025em; }
   .store-summary { padding: 0 13px 15px; }
   .store-meter { display: flex; background: var(--line); height: 12px; border-radius: 6px; overflow: hidden; margin: 10px 0 14px; }
@@ -227,14 +238,19 @@
   .store-cache { background: #8b5cf6; }
   .store-config { background: #14b8a6; }
   .store-other { background: #969eac; }
-  .store-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: 10px 16px; }
+  .store-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 208px), 1fr)); gap: 10px 16px; }
   .store-legend > div, .store-row { display: flex; gap: 7px; align-items: center; }
   .store-legend > div { font-size: 12px; }
+  .store-legend b { flex: none; white-space: nowrap; }
   .store-legend b, .store-row button { margin-left: auto; }
+  .store-row > div { min-width: 0; }
+  .store-row > b { flex: none; margin-left: auto; font-size: 14px; white-space: nowrap; }
   .store-row { min-height: 58px; padding-block: 8px; }
   .store-row small { display: block; color: var(--hint); font-size: 12px; margin-top: 2px; }
   #page-storage button.ic { height: 38px; line-height: 36px; }
   #page-storage button.current { opacity: 1; color: var(--accent) !important; border-color: currentColor; }
+  .store-detail-note { color: var(--hint); font-size: 11px; line-height: 1.35; margin-top: 2px; }
+  .store-detail-note.warn { color: var(--accent); }
   #storeConfirm { padding: 13px; background: var(--bg); scroll-margin-bottom: calc(var(--nav-h) + 16px + env(safe-area-inset-bottom)); }
   #storeConfirm .f-act { justify-content: flex-end; margin-top: 12px; }
   #storeApply { width: auto; margin: 0; padding: 10px 14px; }
@@ -345,7 +361,9 @@
   <!-- ========== 页面 3: 存储 ========== -->
   <div class="page" id="page-storage">
     <div class="card">
-      <div class="card-h"><span class="dotmark"></span>默认目录占用<button class="ic txt" id="storeRefresh">刷新</button></div>
+      <div class="card-h store-heading"><span class="dotmark"></span>默认目录占用
+        <div class="store-tools"><span id="storeUpdated"></span><button class="ic txt" id="storeRefresh">刷新</button></div>
+      </div>
       <div id="storeMessage" role="status"></div>
       <div class="store-summary" id="storeOverview" hidden>
         <div id="storeTotal"></div>
@@ -355,11 +373,27 @@
         </div>
         <div class="store-legend">
           <div><i class="dotmark store-bin"></i>本体目录<b id="size-binary"></b></div>
-          <div><i class="dotmark store-cache"></i>缓存<b id="size-cache"></b></div>
-          <div><i class="dotmark store-config"></i>配置与插件<b id="size-config"></b></div>
+          <div><i class="dotmark store-cache"></i>缓存（含共享）<b id="size-cache"></b></div>
+          <div><i class="dotmark store-config"></i>配置与插件（去重）<b id="size-config"></b></div>
           <div><i class="dotmark store-other"></i>其他<b id="size-other"></b></div>
         </div>
       </div>
+    </div>
+    <div class="card" id="storeDetails" hidden>
+      <div class="card-h"><span class="dotmark store-config"></span>文件构成与可释放空间</div>
+      <div class="tip">概览只计一次硬链接。插件和安装缓存的明细都含共享文件，请勿累加。清理缓存可释放多少，请看下方估算。</div>
+      <div class="f store-row"><div>Magpie 本体<small class="store-detail-note">运行必需，保留</small></div><b id="detail-core"></b></div>
+      <div class="f store-row"><div>本体目录其他文件<small class="store-detail-note">含回退备份、被拒绝的文件和目录开销</small></div><b id="detail-bin-other"></b></div>
+      <div class="f store-row"><div>Bun 运行环境<small class="store-detail-note">运行必需，保留</small></div><b id="detail-bun-runtime"></b></div>
+      <div class="f store-row"><div>本地脱敏模型<small class="store-detail-note">Astrlink Guard 脱敏时使用，请保留</small></div><b id="detail-model"></b></div>
+      <div class="f store-row"><div>插件与依赖<small class="store-detail-note" id="detail-plugins-note">含 node_modules，插件运行需要</small></div><b id="detail-plugins"></b></div>
+      <div class="f store-row"><div>Bun 安装缓存<small class="store-detail-note warn" id="detail-bun-note">可单独清理</small></div><b id="detail-bun-cache"></b></div>
+      <div class="f store-row"><div>其他缓存<small class="store-detail-note">插件索引、模型清单与缓存日志等</small></div><b id="detail-cache-other"></b></div>
+      <div class="f store-row"><div>使用与历史记录<small class="store-detail-note">用量、路由、脱敏和指纹记录</small></div><b id="detail-history"></b></div>
+      <div class="f store-row"><div>配置与资源<small class="store-detail-note">图标、备份及其他配置</small></div><b id="detail-config"></b></div>
+      <div class="f store-row"><div>服务日志<small class="store-detail-note">网关、看门狗及其轮转日志</small></div><b id="detail-logs"></b></div>
+      <div class="f store-row"><div>运行状态与其他<small class="store-detail-note" id="detail-other-note">日志、状态和独立数据</small></div><b id="detail-other"></b></div>
+      <div class="f store-row"><div>模块安装文件<small class="store-detail-note">不属于数据目录，不参与清理</small></div><b id="detail-module"></b></div>
     </div>
     <div id="storeActions" hidden>
       <div class="card">
@@ -527,9 +561,16 @@ function poll() {
 }
 function refreshView() {
   stopPoll();
-  cancelStorage();
+  dismissStorage();
+  // 已发出的统计可在切页后完成。尚未发出的请求随切页取消。
+  if (storageTask && !storageTask.scanning) {
+    var previous = storageTask.before ? '操作结果未确认，请刷新核对。' : storageTask.previous;
+    endStorageTask();
+    $('storeMessage').textContent = previous;
+    $('storeActions').hidden = !report;
+  }
   if (page === 'page-storage') {
-    if (visible()) storageCommand('report');
+    if (visible() && !storageTask && !scanAttempted) storageCommand('report');
     return;
   }
   if (page === 'page-home') unknownStatus('等待读取快照');
@@ -569,7 +610,7 @@ for (var i = 0; i < copyBtns.length; i++) {
 
 /* ---------- P1：每次进入都向控制器现取；带密码的结果仅用于这一次同窗口跳转 ---------- */
 var P1_CMD = 'sh /data/adb/modules/magpie/scripts/magpie.service webui-url';
-var attempt = null, serial = 0, autoTried = false;
+var attempt = null, serial = 0;
 function hasBridge() { return typeof ksu !== 'undefined' && ksu && typeof ksu.exec === 'function'; }
 function updateOpenButton() {
   var b = $('btnOpen'), supported = hasBridge();
@@ -583,20 +624,20 @@ function cancelP1() {
   attempt = null;
   updateOpenButton();
 }
-function openP1(auto) {
+function openP1() {
   if (attempt || !visible() || page !== 'page-home') return;
   if (!hasBridge()) { updateOpenButton(); return; }
-  var a = {name: 'magpieP1_' + Date.now() + '_' + (++serial), auto: auto};
+  var a = {name: 'magpieP1_' + Date.now() + '_' + (++serial), hash: location.hash};
   attempt = a;
   updateOpenButton();
   function fail() {
     if (attempt !== a) return;
     cancelP1();
-    if (!auto && visible()) toast('未能核验或打开本体面板，可重试');
+    if (visible()) toast('未能核验或打开本体面板，可重试');
   }
   window[a.name] = function (code, out) {
     if (attempt !== a) return;
-    if (!visible() || (auto && (location.hash === '#status' || location.hash === '#storage'))) { cancelP1(); return; }
+    if (!visible() || location.hash !== a.hash) { cancelP1(); return; }
     var u = typeof out === 'string' ? out.replace(/\r?\n$/, '') : '';
     var parts = u.split('?k=');
     if (code === 0 && parts.length === 2 && panelAddress(parts[0]) && /^[A-Za-z0-9_-]+$/.test(parts[1])) {
@@ -611,9 +652,9 @@ function openP1(auto) {
     if (result && typeof result.then === 'function') result.then(null, fail);
   } catch (e) { fail(); }
 }
-$('btnOpen').addEventListener('click', function () { openP1(false); });
+$('btnOpen').addEventListener('click', openP1);
 
-/* ---------- 存储：每次进入或手动刷新读取一次，不轮询目录 ---------- */
+/* ---------- 存储：仅首次进入或手动刷新统计，快照随当前文档释放 ---------- */
 var modes = ['keep', 'config', 'purge'];
 var items = ['bun', 'backup', 'rejected', 'usage'];
 var operations = modes.concat(items.map(function (key) { return 'clean-' + key; }));
@@ -624,98 +665,195 @@ var questions = {
   'clean-bun': 'Bun 安装缓存', 'clean-backup': '本体备份',
   'clean-rejected': '被拒绝的本体文件', 'clean-usage': '用量记录'
 };
-var storageTask = null, report = null, pending = '';
+// 已渲染的占用和时间保留到下次成功读取。report 仅在允许操作时有效。
+var storageTask = null, report = null, sampledAt = null, scanAttempted = false, pending = '';
+function storageStamp(date) {
+  function two(n) { return ('0' + n).slice(-2); }
+  return '更新于 ' + two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' +
+    [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(':');
+}
 function sizeLabel(kib) {
   var units = ['KiB', 'MiB', 'GiB', 'TiB'], i = 0;
   while (kib >= 1024 && i < units.length - 1) { kib /= 1024; i++; }
   return +kib.toFixed(1) + ' ' + units[i];
 }
 function parseStorage(out) {
-  if (typeof out !== 'string' || /[\r\n]/.test(out.trim())) return null;
-  var d;
+  if (typeof out !== 'string' || out.length > 4096 || !out.trim() || /[\r\n]/.test(out.trim())) return null;
+  var d, fields = ['mode', 'total', 'binary', 'cache', 'config', 'bun', 'backup', 'usage',
+    'rejected', 'bunRuntime', 'bunShared', 'bunFree', 'model', 'plugins', 'history',
+    'configAssets', 'configOther', 'runtime', 'otherData', 'module', 'bunPluginShared', 'core', 'logs'];
   try { d = JSON.parse(out); } catch (e) { return null; }
-  if (!d || modes.indexOf(d.mode) < 0 ||
-      !['total', 'binary', 'cache', 'config'].concat(items).every(function (key) {
-        return Number.isSafeInteger(d[key]) && d[key] >= 0;
+  if (!d || typeof d !== 'object' || Array.isArray(d) || modes.indexOf(d.mode) < 0 ||
+      Object.keys(d).length !== fields.length || fields.some(function (key) {
+        return !Object.prototype.hasOwnProperty.call(d, key);
+      }) || fields.slice(1).some(function (key) {
+        return !Number.isSafeInteger(d[key]) || d[key] < 0;
       })) return null;
-  d.other = d.total - d.binary - d.cache - d.config;
-  return d.other >= 0 && d.backup + d.rejected <= d.binary && d.usage <= d.config && d.bun <= d.cache ? d : null;
+  // The overview assigns shared blocks to the cache. Plugin detail includes them too.
+  d.other = d.runtime + d.otherData;
+  d.binOther = d.binary - d.core;
+  d.cacheOther = d.cache - d.bun - d.bunRuntime - d.model;
+  var pluginNet = d.plugins - d.bunPluginShared;
+  if (d.binOther < d.backup + d.rejected || d.cacheOther < 0 || d.logs > d.runtime ||
+      d.bunFree + d.bunShared !== d.bun || d.bunPluginShared > d.bunShared || pluginNet < 0 ||
+      d.usage > d.history || pluginNet + d.history + d.configAssets + d.configOther !== d.config ||
+      d.binary + d.cache + d.config + d.other !== d.total) return null;
+  return d;
+}
+function cacheEstimate(d) {
+  return '占用 ' + sizeLabel(d.bun) + '，预计可释放 ' + sizeLabel(d.bunFree);
+}
+function showStorageDetails(d) {
+  var fields = {
+    core: d.core, 'bin-other': d.binOther, 'bun-runtime': d.bunRuntime, model: d.model,
+    plugins: d.plugins, 'bun-cache': d.bun, 'cache-other': d.cacheOther, history: d.history,
+    config: d.configAssets + d.configOther, logs: d.logs,
+    other: d.runtime - d.logs + d.otherData, module: d.module
+  };
+  Object.keys(fields).forEach(function (key) { $('detail-' + key).textContent = sizeLabel(fields[key]); });
+  $('detail-plugins-note').textContent = '含 node_modules，插件运行需要' +
+    (d.bunPluginShared ? '。其中 ' + sizeLabel(d.bunPluginShared) + ' 已计入概览缓存' : '');
+  $('detail-bun-note').textContent = d.bun ?
+    (d.bunShared ? '硬链接共享 ' + sizeLabel(d.bunShared) : '无缓存外共享') +
+    '，预计可释放 ' + sizeLabel(d.bunFree) + '。停服后可单独清理' : '暂无安装缓存';
+  $('detail-other-note').textContent = '运行状态等 ' + sizeLabel(d.runtime - d.logs) +
+    '，其余数据 ' + sizeLabel(d.otherData);
+  $('storeDetails').hidden = false;
 }
 function showStorage(d) {
   report = d;
+  showStorageDetails(d);
+  sampledAt = new Date(Date.now());
+  $('storeUpdated').textContent = storageStamp(sampledAt);
   $('storeTotal').textContent = sizeLabel(d.total);
   ['binary', 'cache', 'config', 'other'].forEach(function (key) {
     $('size-' + key).textContent = sizeLabel(d[key]);
     $('meter-' + key).style.width = (d.total ? 100 * d[key] / d.total : 0) + '%';
   });
   items.forEach(function (key) {
-    $('size-' + key).textContent = sizeLabel(d[key]);
+    $('size-' + key).textContent = key === 'bun' ? cacheEstimate(d) : sizeLabel(d[key]);
     $('clean-' + key).disabled = !d[key];
   });
-  modes.forEach(function (key) {
-    $(key).disabled = d.mode === key;
-    $(key).classList.toggle('current', d.mode === key);
-    $(key).textContent = d.mode === key ? '当前' : '选择';
-  });
+  showStorageMode(d.mode);
   $('storeMessage').textContent = '';
   $('storeOverview').hidden = $('storeActions').hidden = false;
+}
+function showStorageMode(mode) {
+  modes.forEach(function (key) {
+    $(key).disabled = mode === key;
+    $(key).classList.toggle('current', mode === key);
+    $(key).textContent = mode === key ? '当前' : '选择';
+  });
 }
 function dismissStorage() {
   pending = '';
   $('storeConfirm').hidden = true;
 }
-function cancelStorage() {
-  if (storageTask) {
-    clearTimeout(storageTask.timer);
-    delete window[storageTask.name];
-    storageTask = null;
-  }
-  dismissStorage();
-  report = null;
-  $('storeOverview').hidden = $('storeActions').hidden = true;
+function endStorageTask() {
+  clearTimeout(storageTask.timer);
+  clearTimeout(storageTask.delay);
+  if (storageTask.frame != null && window.cancelAnimationFrame) cancelAnimationFrame(storageTask.frame);
+  $('storeMessage').classList.remove('loading');
+  delete window[storageTask.name];
+  storageTask = null;
   $('storeRefresh').disabled = false;
+}
+// 原生 spawn 按行推送输出。统计协议只接受一行 JSON，不显示宿主诊断信息。
+function spawnStorageReport(task, finish, fail) {
+  var line = null;
+  window[task.name] = {
+    stdout: {emit: function (event, value) {
+      if (event !== 'data' || storageTask !== task) return;
+      if (line !== null || typeof value !== 'string' || value.length > 4096) { fail(); return; }
+      line = value;
+    }},
+    stderr: {emit: function () {}},
+    emit: function (event, code) {
+      if (event === 'exit') finish(code, line);
+      else if (event === 'error') fail();
+    }
+  };
+  return ksu.spawn('sh', JSON.stringify(['/data/adb/modules/magpie/action.sh', 'storage', 'report']), '{}', task.name);
 }
 function storageCommand(op) {
   var read = op === 'report';
   if (storageTask || !visible() || page !== 'page-storage' ||
       (!read && (!report || op !== pending || operations.indexOf(op) < 0))) return;
-  cancelStorage();
+  dismissStorage();
+  $('storeActions').hidden = true;
   var message = $('storeMessage');
-  if (!hasBridge()) { message.textContent = '当前宿主不支持存储管理，请在支持命令执行的管理器中打开。'; return; }
-  var task = {name: 'magpieStorage_' + Date.now() + '_' + (++serial)};
+  if (!hasBridge()) {
+    report = null;
+    message.textContent = '当前宿主不支持存储管理，请在支持命令执行的管理器中打开。';
+    return;
+  }
+  var task = {name: 'magpieStorage_' + Date.now() + '_' + (++serial), previous: message.textContent};
   storageTask = task;
   $('storeRefresh').disabled = true;
-  message.textContent = read ? '正在计算占用…' : '正在处理…';
+  message.classList.toggle('loading', read);
+  message.textContent = read ? (sampledAt ? '正在刷新，以下为上次统计。' : '正在统计存储占用…') : '正在处理…';
   function finish(code, out) {
     if (storageTask !== task) return;
-    cancelStorage();
-    if (!visible() || page !== 'page-storage') return;
+    endStorageTask();
     if (read) {
       var data = code === 0 && parseStorage(out);
       if (data) showStorage(data);
-      else message.textContent = '存储信息读取失败，请刷新重试。';
+      else {
+        report = null;
+        message.textContent = sampledAt ? '存储信息读取失败，以下为上次统计，请刷新重试。' : '存储信息读取失败，请刷新重试。';
+      }
     } else if (code === 0) {
-      toast(modes.indexOf(op) >= 0 ? '卸载策略已保存' : '清理完成');
-      storageCommand('report');
+      report = task.before;
+      $('storeActions').hidden = false;
+      message.textContent = task.previous;
+      if (modes.indexOf(op) >= 0) {
+        report.mode = op;
+        showStorageMode(op);
+        toast('卸载策略已保存');
+      } else {
+        $(op).disabled = true;
+        message.textContent = '清理完成。下方仍为上次统计，点「刷新」查看最新占用。';
+      }
     } else {
       message.textContent = '操作结果未确认，请刷新核对。清理前请先停止 Magpie 服务。';
     }
   }
   function fail() { finish(null); }
-  window[task.name] = finish;
-  task.timer = setTimeout(fail, 30000);
-  try {
-    var result = ksu.exec('sh /data/adb/modules/magpie/action.sh storage ' + op, '{}', task.name);
-    if (result && typeof result.then === 'function') result.then(null, fail);
-  } catch (e) { fail(); }
+  function dispatch() {
+    if (storageTask !== task || !visible() || page !== 'page-storage') return;
+    task.scanning = read;
+    if (read) scanAttempted = true;
+    if (!read) {
+      task.before = report;
+      report = null;
+    }
+    try {
+      var result;
+      if (read && typeof ksu.spawn === 'function') {
+        result = spawnStorageReport(task, finish, fail);
+      } else {
+        window[task.name] = finish;
+        result = ksu.exec('sh /data/adb/modules/magpie/action.sh storage ' + op, '{}', task.name);
+      }
+      if (result && typeof result.then === 'function') result.then(null, fail);
+    } catch (e) { fail(); }
+  }
+  task.timer = setTimeout(fail, read ? 60000 : 30000);
+  // 先让 WebView 画出存储页。只有 exec 的旧宿主可能会阻塞到统计结束。
+  if (!read) dispatch();
+  else if (window.requestAnimationFrame) {
+    task.frame = requestAnimationFrame(function () {
+      if (storageTask === task) task.frame = requestAnimationFrame(dispatch);
+    });
+  } else task.delay = setTimeout(dispatch, 32);
 }
 operations.forEach(function (op) {
   $(op).addEventListener('click', function () {
-    if (!report || this.disabled || !visible() || page !== 'page-storage') return;
+    if (storageTask || !report || this.disabled || !visible() || page !== 'page-storage') return;
     pending = op;
     var policy = modes.indexOf(op) >= 0, box = $('storeConfirm');
     $('storeQuestion').textContent = policy ? questions[op] + '现在仅保存策略，是否继续？' :
-      '确定立即删除' + questions[op] + '（' + sizeLabel(report[op.slice(6)]) + '）？请先停服，删除后无法撤销。';
+      '确定立即删除' + questions[op] + '（' + (op === 'clean-bun' ? cacheEstimate(report) : sizeLabel(report[op.slice(6)])) + '）？请先停服，删除后无法撤销。';
     $('storeApply').textContent = policy ? '保存策略' : '立即删除';
     $('storeApply').classList.toggle('danger', !policy);
     this.parentNode.after(box);
@@ -746,17 +884,16 @@ function openStorageTab() {
     if (navBtns[i].getAttribute('data-page') === 'page-storage') { navBtns[i].click(); break; }
   }
 }
-var wasVisible = null;
+var wasVisible = null, initialRoutePending = true;
 function activation() {
   var on = visible();
   if (on === wasVisible) return; // pageshow 与 visibilitychange 可能指向同一次恢复
   wasVisible = on;
   if (!on) cancelP1();
   updateOpenButton();
-  if (on && !autoTried) {
-    autoTried = true;
-    if (location.hash === '#storage') { openStorageTab(); return; }
-    if (location.hash !== '#status') openP1(true);
+  if (on && initialRoutePending) {
+    initialRoutePending = false;
+    if (location.hash === '#storage' && page !== 'page-storage') { openStorageTab(); return; }
   }
   refreshView();
 }
@@ -764,8 +901,8 @@ document.addEventListener('visibilitychange', activation);
 window.addEventListener('pagehide', function () { away = true; activation(); });
 window.addEventListener('pageshow', function () { if (away) { away = false; activation(); } });
 window.addEventListener('hashchange', function () {
+  if (attempt && location.hash !== attempt.hash) cancelP1();
   if (location.hash === '#storage') openStorageTab();
-  if (location.hash === '#status' && attempt && attempt.auto) cancelP1();
 });
 activation();
 })();

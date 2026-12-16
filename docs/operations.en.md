@@ -4,7 +4,13 @@
 
 ## Storage and removal
 
-Open Storage in the module WebUI or use `index.html#storage` where supported. Action menu item 7 shows totals and saves the removal policy. `su -c 'sh /data/adb/modules/magpie/action.sh storage report'` reports KiB. Hard links count once, so item sizes can exceed the space freed.
+The module WebUI opens on Home. Tap the verification button to enter the management panel. Open **Storage** in the bottom bar or use `index.html#storage`. The page shows a loading indicator before scanning. Hosts with `ksu.spawn` scan in the background. Older `ksu.exec` hosts may pause briefly. Switching tabs reuses the scan. Closing or reloading the WebUI starts a new session. The timestamp shows when the last successful scan finished. Tap **Refresh** for new figures, including after cleanup. A failed refresh preserves the last figures and timestamp and disables cleanup and policy changes until a scan succeeds.
+
+Action menu item 7 shows the overview and saves the removal policy. The read-only command `su -c 'sh /data/adb/modules/magpie/action.sh storage report'` reports allocated space in KiB.
+
+- **Overview** covers `/data/adb/magpie` and counts each device and inode pair once. Shared blocks go to the Bun install cache first, then to plugins. Module files under `/data/adb/modules/magpie`, including scripts, the WebUI and tile installer, are measured separately and excluded from the data total.
+- **Breakdown** separates the binary from backups and other files in its directory. It also lists the Bun runtime, Astrlink Guard masking model, installed plugins and dependencies, Bun install cache, other caches, usage and history, configuration and assets, gateway and watchdog logs, runtime state and other data. Keep the binary, runtime, active models and plugin dependencies. Avoid deleting settings, records, state or locks manually.
+- **Estimated reclaimable space** applies to cleaning `bun/install-cache` alone. Its files may also appear in `plugins/node_modules` through hard links. Both detail rows include those blocks, so avoid adding the rows. `bunShared` covers all blocks with links outside the cache, including the plugin subset `bunPluginShared`. Subtracting `bunShared` from the cache size gives `bunFree`. Multiple links confined to the cache count once. Removing cache entries leaves blocks allocated while an outside link remains. Open files, concurrent writes and filesystem rounding may affect the actual space freed.
 
 Keep all is the default. Saving a policy and installing a module update leave files in place. Review the policy after replacing the binary. Cleanup requires the manager to run `uninstall.sh` and a verified stop.
 
