@@ -72,7 +72,7 @@ build() {
 magpie_listener_report() { cat "$magpie_path/listeners"; }
 magpie_storage() {
   case "$1" in
-    report) printf '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0}\n' ;;
+    report) printf '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0,"bunRuntime":0,"bunShared":0,"bunFree":15,"model":0,"plugins":0,"history":1,"configAssets":0,"configOther":29,"runtime":0,"otherData":10,"module":0,"bunPluginShared":0,"core":18,"logs":0}\n' ;;
     keep|config|purge|clean-bun|clean-backup|clean-rejected|clean-usage) printf 'storage=%s\n' "$1" ;;
   esac
 }
@@ -120,7 +120,7 @@ export MAGPIE_ALLOW_ANY_ARCH=1
 echo "== 0 存储 CLI 严格委托且无额外 stdout"
 build ready stopped
 out=$(run storage report 2>"$B/storage.err"); rc=$?
-[ "$rc" -eq 0 ] && [ "$out" = '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0}' ] && ok "storage report 单行原样输出" || bad "storage report 输出异常：$rc $out"
+[ "$rc" -eq 0 ] && [ "$out" = '{"mode":"keep","total":100,"binary":20,"cache":40,"config":30,"bun":15,"backup":2,"usage":1,"rejected":0,"bunRuntime":0,"bunShared":0,"bunFree":15,"model":0,"plugins":0,"history":1,"configAssets":0,"configOther":29,"runtime":0,"otherData":10,"module":0,"bunPluginShared":0,"core":18,"logs":0}' ] && ok "storage report 单行原样输出" || bad "storage report 输出异常：$rc $out"
 out=$(run storage clean-usage 2>"$B/storage.err"); rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = 'storage=clean-usage' ] && ok "storage 清理项委托" || bad "storage 清理项失败：$rc $out"
 if run storage unknown >"$B/storage.out" 2>"$B/storage.err"; then bad "非法 storage 参数被接受"; else ok "非法 storage 参数拒绝"; fi

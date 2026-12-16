@@ -124,7 +124,7 @@ su -c 'sh /data/adb/modules/magpie/action.sh panel'
 
 要配置供应商、模型或网关密钥，打开 **Magpie 管理面板**：在手机的「执行」菜单选 **6 · 打开面板**。只查地址可运行 `su -c 'sh /data/adb/modules/magpie/scripts/magpie.service panel-url'`，它只输出核验过的本机地址（默认 `http://127.0.0.1:3430/`）。没有输出就[先自检](#自检与排障)，不要在猜测的地址输入密码。若面板提示输入密码，请用手机上可信的 root 文件查看器读取 `/data/adb/magpie/data/web.key`（默认路径）。这是**面板密码**，不能当客户端的 API 密钥。
 
-要看服务快照和最近日志，用 KernelSU WebUI、WebUI-X 等宿主打开**模块状态页**。这里不能配置供应商。支持 `ksu.exec` 的宿主核验监听后，可能会直接跳到管理面板。在模块 WebUI 地址末尾加 `#status` 就能留在状态页。
+在 KernelSU WebUI、WebUI-X 等宿主点「Web」，默认打开**模块首页**，可查看服务快照。点底部「日志」看最近日志。在支持 `ksu.exec` 的宿主中，点底部「存储」查看空间占用。切页会保留本次打开期间的统计结果，右上角显示上次成功统计的时间。清理后或想查看最新占用时，点「刷新」。需要配置供应商时，回首页点「核验并进入本体面板」。支持指定入口的宿主也可用 `index.html#storage` 直达存储页，`index.html#status` 仍打开首页。
 
 快照里的 API 地址取自配置，面板地址只在生成快照时核验通过才会显示。快照超过五分钟，表示信息已过期；显示「状态未知」，表示无法核验进程。两者都不能说明服务已停止。
 
@@ -201,7 +201,7 @@ su -c 'sh /data/adb/modules/magpie/scripts/doctor.sh'
 
 [开机看门狗](service.sh)监控网关，[服务控制器](scripts/magpie.service)负责启停，[安装器](scripts/install.sh)下载网关本体。[状态页](webroot/index.html)显示服务快照；[控制中心磁贴](tile-app/)可启动或停止服务。
 
-在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、C 编译器（`cc`）、unzip、flock、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1307 条断言**，另有 **517 条 JVM 用例**、287 个 Python 用例和 25 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
+在 Linux 上运行 `sh tests/run-all.sh`，需要 Python 3、C 编译器（`cc`）、unzip、flock、JDK（含 `keytool`）、ShellCheck、Node.js 18+、curl 和 OpenSSL。Shell 套件有 **1307 条断言**，另有 **517 条 JVM 用例**、291 个 Python 用例和 32 个 WebUI 用例。计数描述当前套件，通过情况以对应运行记录为准。这些主机测试不能代替 Android 真机验证。依赖、夹具和覆盖范围见[测试说明](tests/README.md)。
 
 构建模块 ZIP 时，为**自己的测试签名密钥**设置 `MAGPIE_KEYSTORE` 和 `MAGPIE_KS_PASS`，或在仓库根目录放入版本和签名符合要求的 `magpie-tile.apk`，再运行 `sh build.sh dist`。全新克隆不含密钥或预签名 APK。见[磁贴构建说明](tile-app/README.md#构建)和[发布验真策略](docs/release-policy.md)。不要提交凭据，也不要把测试签名包当正式版分发。
 

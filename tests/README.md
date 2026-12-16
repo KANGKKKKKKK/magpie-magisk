@@ -17,7 +17,7 @@
 | `test-lib.sh` | 414 | `lib.sh` 纯函数：地址切分、端口边界、回环判定（含 IPv6 大小写）、IPv4/IPv6 格式、DNS 过滤、JSON 转义、发布 tag、CA 合并、日志轮转失败关闭、持久目录白名单、IPv4/IPv6 TCP 监听归属、磁贴入口对账、用户配置原子发布与并发不覆盖、描述转义防注入 |
 | `test-tile-check.sh` | 186 | 自查完成标记、主用户磁贴列表、命令失败、安装/服务/绘制/进程/cgroup 未知值与只读取数 |
 
-公共入口另跑 287 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、磁贴活动与设置页回调 17、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态与描述写入 24（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7、KernelSU 热更新与跨代交接 27、存储管理与卸载 9。另外用 `node --test tests/test-webui.js` 跑 25 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
+公共入口另跑 291 个 Python unittest：发布 ZIP/构建 36、磁贴版本门槛 25、TileService 生命周期 23、磁贴活动与设置页回调 17、桌面图标 7、doctor 磁贴段 25、发布策略 11、安装 HTTPS/TLS 6、计数入口 5、开机策略 28、磁贴选装 37、进程状态与描述写入 24（`test-process-status.py`，已纳入 `run-all.sh`）、运行边界 7、KernelSU 热更新与跨代交接 27、存储管理与卸载 13。另外用 `node --test tests/test-webui.js` 跑 32 个行为用例，直接执行打包 HTML 的 JavaScript，不需要浏览器、Android 或 npm 包。TLS 用一次性 CA 和回环服务器校验可信连接、拒绝不可信证书/协议降级；磁贴用 SDK 29/35 内存替身，不等于 Android 真机覆盖。正式 CI 另用临时签名真实构建 APK/ZIP。
 
 ### KernelSU 热更新回归
 
